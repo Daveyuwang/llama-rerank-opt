@@ -3,9 +3,9 @@
 Patches for [llama.cpp](https://github.com/ggml-org/llama.cpp) that make `/v1/rerank` faster with causal (LLM-based)
 rerankers such as Qwen3-Reranker, together with the benchmark scripts and the recorded data behind the numbers.
 
-With Qwen3-Reranker-0.6B on an RTX 5080 and 32 server slots, requests of one query and 32 documents run with 68%
-higher throughput and a 34% lower P95 latency, and every request keeps the same top-ranked document. With
-Qwen3-Reranker-4B the throughput rises by 83%, which puts llama.cpp ahead of vLLM on the same GPU for that model.
+With Qwen3-Reranker-0.6B on an RTX 5080 and 32 server slots, requests of one query and 32 documents run with 82%
+higher throughput and a 37% lower P95 latency; 99% of them keep the same top-ranked document. With
+Qwen3-Reranker-4B the throughput rises by 72%, which puts llama.cpp ahead of vLLM on the same GPU for that model.
 
 ## What the patches change
 
@@ -16,7 +16,7 @@ ubatch that holds many short prompts.
 
 | Patch | Change |
 | --- | --- |
-| `0001-server-rerank-shared-prefix` | Evaluates the query prefix once per group of documents and copies its KV cells to the rest, using llama-server's parent and child tasks from [#29818](https://github.com/ggml-org/llama.cpp/pull/29818). Only with a unified KV cache, and only when a group saves at least one ubatch of tokens. Adds server tests. |
+| `0001-server-rerank-shared-prefix` | Evaluates the query prefix once for the documents of a request that start in the same batch: the prefix tokens enter the batch once, tagged with the sequence ids of all these documents, and each document continues after them. Only with a unified KV cache (`-kvu`). Adds server tests. |
 | `0002-server-rerank-tokenize-query-once` | Tokenizes the template and query once per request instead of once per document. Applies after 0001. |
 | `0003-cuda-fa-skip-masked-kv` | The FA mask scan also finds, per query tile, the first visible K/V block and the longest fully masked run; the MMA kernel skips them through its block order, with an unchanged main loop. Adds test-backend-ops cases. |
 | `0004-cuda-fa-whole-tiles-sm120` | On sm_120 GPUs, schedules whole tiles instead of stream-k when the K/V length is at most twice the query count. |
@@ -33,49 +33,54 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
 
 | Qwen3-Reranker-0.6B, N=32 | stock | patched | change | vLLM |
 | --- | --- | --- | --- | --- |
-| P50 latency | 190.6 ms | 90.3 ms | -52.6% | 41.3 ms |
-| P95 latency | 227.1 ms | 150.3 ms | -33.8% (95% CI -35.9% to -26.3%) | 50.9 ms |
-| Throughput | | | +68.2% | +271% over stock |
-| Top-1 document same as stock | | | 100% | 100% |
+| P50 latency | 180.9 ms | 79.5 ms | -56.1% | 39.5 ms |
+| P95 latency | 219.8 ms | 138.5 ms | -37.0% (95% CI -38.2% to -31.6%) | 49.6 ms |
+| Throughput | | | +81.9% | +264.5% over stock |
+| Top-1 document same as stock | | | 99% | 100% |
 
 | Qwen3-Reranker-4B, N=32 | stock | patched | change | vLLM |
 | --- | --- | --- | --- | --- |
-| P50 latency | 612.4 ms | 259.0 ms | -57.7% | 269.6 ms |
-| P95 latency | 737.8 ms | 462.2 ms | -37.4% (95% CI -38.1% to -30.2%) | 639.4 ms |
-| Throughput | | | +83.0% | +40.2% over stock |
+| P50 latency | 614.7 ms | 266.9 ms | -56.6% | 256.7 ms |
+| P95 latency | 733.2 ms | 519.1 ms | -29.2% (95% CI -29.9% to -21.9%) | 625.3 ms |
+| Throughput | | | +71.6% | +41.7% over stock |
 
-- Server patches alone (0001, 0002) at N=32: throughput +45.9%, P95 -21.9%; the server processes 42.3% fewer
-  prompt tokens. CUDA patches alone (0003, 0004): throughput +23.2%, P95 -18.0%.
-- At N=8: throughput +17.5%, P95 -18.8%, almost all from the CUDA patches, because a group of 8 documents saves
-  less than one 2048-token ubatch and does not share its prefix.
-- vLLM's prefix caching gives it most of its lead with the small model: without it, vLLM takes 138 ms at N=32
-  (P50), slower than patched llama.cpp. One of 600 vLLM requests stalled for 34.6 s; its throughput figure excludes
-  that request. With the 4B model, patched llama.cpp completes N=32 requests 30% faster than vLLM, where int8
-  kernels for Q8_0 weights do less work than vLLM's bf16 ones.
+- Server patches alone (0001, 0002) at N=32: throughput +60.7%, P95 -26.8%; the server processes 39.7% fewer
+  prompt tokens. CUDA patches alone (0003, 0004): throughput +20.1%, P95 -17.5%.
+- At N=8: throughput +57.7%, P95 -38.5%, mostly from the server patches (+48.4% alone).
+- At N=1 nothing is shared. In 1,600 single-document requests per build, the patched server had 1.3% lower
+  throughput than stock and a 3.8% lower P95.
+- vLLM's prefix caching gives it most of its lead with the small model: without it, vLLM takes 133 ms at N=32
+  (P50), slower than patched llama.cpp. With the 4B model, patched llama.cpp completes N=32 requests 21% faster
+  than vLLM and N=8 requests 7% faster; there int8 kernels for Q8_0 weights do less work than vLLM's bf16 ones.
+- The top-1 document differs from stock in 2 of 200 N=32 requests, both of one query whose two best candidates
+  score below 0.001. The largest score change is 0.21, on a candidate whose score stock itself changes by a similar
+  amount when the same documents are batched differently (`docs/report.md`, section 6).
 - FA kernel time with 0003 and 0004 (test-backend-ops, Qwen3-0.6B attention shapes, 2048 queries): 9 sequences
   -68.7%, 9 sequences after a 96-token shared prefix -59.5%, one causal 2048-token sequence -26.3%. Long single
   sequences pay 0.4% to 0.9%.
 - Single-sequence prefill (`llama-bench`, `-ub 2048`): +4.8% to +7.6% for 1k to 4k prompts, from 0004; 32k prompts
   are 0.3% slower.
 - Open loop with Poisson arrivals of N=32 requests: stock completes at most about 7.6 requests per second. With the
-  patches the P95 latency is 0.55 s at 10 requests per second, and at 12 per second all requests still complete
-  (P95 5.9 s).
+  patches all 12 requests per second complete with a P95 latency of 0.95 s.
+- Mixed load, N=32 requests at 2 per second while N=8 requests arrive at 40 per second: N=32 P95 1.36 s patched
+  against 31.8 s for stock.
 - Correctness: all 4,464 FA cases of test-backend-ops pass; the new server tests show that shared and separate
-  evaluation give the same scores (up to the rounding that batching changes in stock too) and the same token
-  counts, and that the query part tokenized once gives bit-identical scores.
+  evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
+  tokens are skipped, and that the query part tokenized once gives bit-identical scores.
 
 ## When it helps
 
-- Prefix sharing needs at least as many slots as documents per request (such as `-np 32` for 32 documents) and a
-  unified KV cache (`-kvu`). llama-server uses split KV whenever `-np` is set, and then stock itself is about 2.3
-  times slower at N=32. With split KV, 0001 does not share, because copying a prefix would copy whole KV streams.
-- With `-ub 512`: throughput +56.0% at N=32 and +21.0% at N=8, where groups of 8 now share as well.
-- With the server defaults (4 slots, `-ub 512`) a group saves too few tokens to share; the CUDA patches give
-  +12% throughput at N=8 and N=32.
+- Prefix sharing needs a unified KV cache (`-kvu`). llama-server uses split KV whenever `-np` is set, and then
+  stock itself is about 2.5 times slower at N=32; the patches change nothing there.
+- Documents share the prefix when they start in the same batch as the end of the prefix and the rest of their
+  prompt fits in that batch. The more slots and the larger the ubatch, the more documents share: with
+  `-np 32 -kvu -ub 512` throughput rises by 34.2% at N=32 and 33.9% at N=8, with the server defaults (4 slots,
+  `-ub 512`) by 20.1% and 21.4%.
+- Sharing is off for models with recurrent or hybrid memory, a sliding-window KV cache (unless `--swa-full`), a
+  draft model, a classifier with mean pooling, and requests with media files; a request with an activated LoRA does
+  not share.
 - 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries; everything else runs
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
-- A sharing group starts only when all of its slots are free at once. Under overload with a mix of small and large
-  requests, small requests keep taking the slots as they free up, and large requests can wait for seconds.
 - Measured on one GPU (RTX 5080) under WSL2.
 
 ## Try it

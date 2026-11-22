@@ -16,8 +16,8 @@ With `-np 32 -kvu`, the 32 prompts of a request occupy 32 slots in one unified K
 tokens into ubatches of up to `-ub` tokens. One ubatch therefore holds parts of many sequences, and the attention
 mask is block diagonal: each token sees only its own sequence. This costs time in two places:
 
-- The shared prefix is evaluated once per document, 32 times per request. Evaluating it once saves 42.3% of the
-  prompt tokens of the N=32 requests in this workload (section 4.1).
+- The shared prefix is evaluated once per document, 32 times per request. 0001 evaluates it once for the documents
+  that start together, which removes 39.7% of the prompt tokens of the N=32 requests in this workload (section 4.1).
 - The CUDA flash-attention (FA) kernel computes K/V blocks that the mask hides entirely, namely the blocks of the
   other sequences in the ubatch. Stock trims only the masked columns at the end of each query tile (`KV_max`). A
   profile of stock on the development base e4b620a showed 34.2 ms of FA kernel time per N=32 request, while the
@@ -27,43 +27,59 @@ mask is block diagonal: each token sees only its own sequence. This costs time i
 
 | Patch | Files | Code lines | Test lines | Applies after |
 | --- | --- | --- | --- | --- |
-| 0001 share the query prefix in a request | `tools/server/server-context.*`, `server-decision.*` | +20/-4 | +121 | base |
+| 0001 share the query prefix in a request | `tools/server/server-context.*`, `server-task.h` | +124 | +138 | base |
 | 0002 tokenize the query once | `tools/server/server-common.*`, `server-context.cpp` | +65/-1 | +18 | 0001 |
 | 0003 skip fully masked K/V blocks | `ggml-cuda/fattn-common.cuh`, `fattn-mma-f16.cuh` | +185/-29 | +110/-6 | base |
 | 0004 whole tiles on sm_120 for short K/V | `ggml-cuda/fattn-common.cuh` | +3/-1 | | base |
 
 The test lines of 0001 and 0002 are in `tools/server/tests/unit/test_rerank.py`, those of 0003 in
-`tests/test-backend-ops.cpp`. A fifth patch reserved free slots for waiting sharing groups (section 4.7); a review
-found that it could stall other requests, so it was dropped.
+`tests/test-backend-ops.cpp`.
 
 ### 2.1 Share the query prefix in a request (0001)
 
-llama-server already has parent and child tasks for prompts that share a prefix; they were added for `/v1/systemone`
-([ggml-org/llama.cpp#29818](https://github.com/ggml-org/llama.cpp/pull/29818)). The parent evaluates the common
-prefix, copies its KV cells to the children's sequences, and each child continues from there. 0001 sends
-`/v1/rerank` through this path when the model uses causal attention, the context has a memory module and a unified
-KV cache, and the request has no media files:
+A token in a llama.cpp batch can belong to several sequences. With a unified KV cache it is then stored once, in one
+cell that all these sequences see. 0001 uses this to evaluate the shared prefix of a rerank request once:
 
-- `handle_rerank_impl` calls the existing `server_decision_group_tasks`, which groups up to `n_parallel` consecutive
-  tasks. Every child keeps at least one token of its own, which RANK pooling needs, so identical documents work too.
-- Rerank tasks are stateless, and llama-server does not let stateless tasks reuse a cached prefix
-  ([#29556](https://github.com/ggml-org/llama.cpp/pull/29556)). 0001 makes one exception: a child continues from the
-  prefix that its own parent copied to it, and from nothing else.
-- `server_context_meta` gets `can_share_prefix` and the context's ubatch size, so the request handler can read both
-  while the server sleeps.
-- The prefix costs an extra decode, about 13 ms of fixed cost under WSL2. A group therefore shares only if it saves
-  at least one ubatch of tokens: `(tasks in group - 1) * n_shared >= n_ubatch`, with the ubatch size the context
-  uses. Without this threshold an earlier version made the N=8 P95 latency 8.9% worse.
-- With split KV (one KV stream per slot), copying the prefix to a child copies the parent's whole stream in every
-  layer. An earlier version shared there too and made N=32 requests slower than stock (section 4.5), so 0001
-  requires a unified KV cache.
+- `handle_rerank_impl` computes the common token prefix of all prompts of the request, capped so that every prompt
+  keeps at least one token of its own, which RANK pooling needs. It stores the prefix length and a group id (the id
+  of the first task) in every task. The tasks stay independent tasks and are scheduled as in stock.
+- In `update_slots`, the slot whose turn adds the last prefix token to the batch registers the batch entries that
+  hold the prefix (and, if the prefix started in an earlier batch, how many of its tokens are already in the KV
+  cache).
+- A slot of the same request that starts later in the same batch joins: it copies the prefix cells that are already
+  in the cache with `seq_cp`, adds its sequence id to the registered batch entries, and evaluates only its own
+  tokens. `server_batch::render` writes the extra sequence ids into the batch.
+
+There is no decode for the prefix alone and no minimum saving: two documents already share. Three conditions keep a
+joined slot from holding the prefix cells longer than its own prompt needs:
+
+- No other request has added entries to the batch since the prefix was registered.
+- The rest of the slot's prompt fits in the batch, so the slot finishes in the same decode loop.
+- The slot that registered the prefix is still processing.
+
+Without the second condition, a joined document whose own tokens spilled into the next batch kept the prefix cells
+until then. With a KV cache close to full this made an unrelated request fail with "Context size has been exceeded":
+an 8-document request at `-c 1536 -np 4 -kvu -ub 256` failed every time, while stock completed it.
+
+Sharing is on with causal attention, a memory module and a unified KV cache, and off in these cases:
+
+- split KV (one stream per slot): a cell cannot belong to two streams;
+- recurrent or hybrid memory: the state cannot branch at the end of the prefix;
+- a sliding-window KV cache without `--swa-full`: a cell with two owners cannot be recycled;
+- a draft model: the draft batch takes only the first sequence id of each token;
+- a classifier that pools the mean of its rows (`<arch>.classifier.pooling_type` in the model file or in
+  `--override-kv`): a prompt split across batches would be pooled per batch;
+- requests with media files, and slots with an activated LoRA, whose adapter starts at a different position in each
+  prompt.
+
+Documents that start in a later batch than the prefix, for example because no slot was free, evaluate the prefix
+again. Non-causal (BERT-style) rerankers keep the original path: their prefix states depend on the document.
 
 The new tests compare each document's score in a shared request with its score when sent alone (in logit space,
-with the tolerance that batching needs in stock as well, section 6), and check in `/metrics` that fewer prompt
-tokens were evaluated: with 8 and with 3 slots, with identical documents, with split KV (no sharing), with
-concurrent requests, below the threshold, and with the prompt cache enabled.
-
-Non-causal (BERT-style) rerankers keep the original path: their prefix states depend on the document.
+with the tolerance that batching needs in stock as well, section 6), and check the evaluated and cached token counts
+in `/metrics`: 8 and 3 slots; equal prompts whose prefix spans two batches, where a request of `k` prompts of `n`
+tokens must evaluate exactly `n + k - 1` tokens; long documents in small batches and split KV, which must not share;
+two and eight documents, which must skip exactly 66 and 462 tokens; concurrent requests; and the prompt cache.
 
 ### 2.2 Tokenize the query once (0002)
 
@@ -150,12 +166,19 @@ every N once, one request at a time, in a shuffled order, so each server and N h
 a 95% bootstrap interval that resamples queries (all rounds of a query together). Throughput is requests per second
 of this sequential sending. Quality compares each candidate's score, the top-1 candidate and nDCG@10 with stock.
 Stock itself changes scores with the batch composition: the same 8 documents sent together instead of one at a time
-move by up to 0.24 in logit space (0.019 in score).
+move by up to 0.33 in logit space, and single candidates of 32 by up to 0.62 (section 6).
+
+In a first run of the held-out A/B, the 0.6B vLLM server was about five times slower than in every other run (P50
+at N=1 31 ms against 6 ms) and stalled for 4 to 5 s on 37 of 600 requests, also in the run without prefix caching.
+A short vLLM run right after gave the usual latencies. That A/B and the run without prefix caching were repeated
+and the numbers below come from the repeat; the llama.cpp results of the first run agree with it (N=32 throughput
++80.1% against +81.9%).
 
 **Kernels.** `test-backend-ops perf` on FA shapes of Qwen3-0.6B (head dim 128, 16 Q heads, 8 KV heads); each case
 runs all builds back to back with the order rotated every repetition. Whole-model prefill uses `llama-bench` with the
 same rotation. The RTX 5080 runs long kernels near its 340 W limit at about 2.7 GHz, single samples swing by about
-5%, and with 6 repetitions differences below 2% cannot be resolved.
+5%, and with 6 repetitions differences below 2% cannot be resolved. These two measurements ran with an earlier
+version of 0001; neither `llama-bench` nor `test-backend-ops` contains server code.
 
 **Environment.** RTX 5080 16 GB (sm_120), Windows 11 driver 617.42, WSL2 (kernel 6.18), CUDA 13.0 for llama.cpp.
 Under WSL2 a kernel launch costs about 10 us of host time, so launch-bound phases are slower than on native Linux.
@@ -168,19 +191,25 @@ All four patches against stock, held-out, `results/ab-holdout/ab-stock-all.json`
 
 | N | Scope | P50 stock -> patched | P95 change (95% CI) | Throughput | Top-1 agreement |
 | --- | --- | --- | --- | --- | --- |
-| 32 | all | 190.6 -> 90.3 ms | -33.8% (-35.9%, -26.3%) | +68.2% | 100% |
-| 32 | metatool | 95.0 -> 42.8 ms | -70.4% (-72.1%, -47.4%) | +134.3% | 100% |
-| 32 | apibank | 197.9 -> 138.0 ms | -34.5% (-37.1%, -24.8%) | +46.8% | 100% |
-| 8 | all | 41.5 -> 35.0 ms | -18.8% (-22.3%, -15.3%) | +17.5% | 95% |
-| 1 | all | 13.7 -> 13.9 ms | +2.1% (-8.8%, +11.7%) | -1.8% | 100% |
+| 32 | all | 180.9 -> 79.5 ms | -37.0% (-38.2%, -31.6%) | +81.9% | 99% |
+| 32 | metatool | 92.6 -> 32.5 ms | -78.7% (-81.6%, -59.8%) | +207.3% | 98% |
+| 32 | apibank | 192.1 -> 129.8 ms | -36.7% (-38.1%, -30.1%) | +49.9% | 100% |
+| 8 | all | 40.2 -> 28.1 ms | -38.5% (-46.0%, -33.5%) | +57.7% | 100% |
+| 1 | all | 13.3 -> 14.5 ms | +10.5% (-0.0%, +26.9%) | -7.2% | 100% |
 
-At N=32 the largest score difference is 0.060 and nDCG@10 changes by +0.0003. At N=1 there is nothing to share and
-the scores are identical. The 95% top-1 agreement at N=8 comes from one query whose candidates all score about 1e-4,
-so that its top two swap; the CUDA patches alone and vLLM swap them too.
+At N=32 nDCG@10 changes by -0.0035. The top-1 candidate differs from stock in 2 of 200 requests, both of the query
+`metatool_which_query_142`, whose two best candidates score 0.00067 and 0.00044 in stock. The largest score
+difference is 0.21, on a candidate whose score moves as much in stock when the same documents are batched
+differently (section 6).
 
-With 0001 the server evaluates 42.3% fewer prompt tokens at N=32 (141,550 -> 81,720 for one round of the 20
-held-out queries, `results/ab-holdout/prompt-tokens-n32.txt`). Over all sizes of the full run the reduction is 33.3%,
-because groups of 8 save less than one ubatch and do not share.
+At N=1 there is nothing to share and the scores are identical. The latency difference of this run is within the
+variation between sessions: a separate run of 1,600 single-document requests per build (4 sessions of 20 rounds,
+`results/ab-holdout/n1-only.txt`) gave the patched server 1.3% lower throughput and a 3.8% lower P95 (95% CI
+-6.8% to -1.2%) than stock; the CUDA patches alone -3.4% and the server patches alone -1.6% throughput.
+
+With 0001 the server evaluates 39.7% fewer prompt tokens at N=32 (141,547 -> 85,320 for one round of the 20
+held-out queries, `results/ab-holdout/prompt-tokens-n32.txt`) and 38.7% fewer over all sizes of the full run
+(898,150 -> 550,964).
 
 ### 4.2 Contribution of each part
 
@@ -188,12 +217,12 @@ Same sessions; "server" is 0001 and 0002, "CUDA" is 0003 and 0004 (`results/ab-h
 
 | N=32 | P50 | P95 change (95% CI) | Throughput |
 | --- | --- | --- | --- |
-| stock -> server | 190.6 -> 105.4 ms | -21.9% (-24.5%, -13.3%) | +45.9% |
-| stock -> CUDA | 190.6 -> 151.8 ms | -18.0% (-23.6%, -17.9%) | +23.2% |
-| stock -> all | 190.6 -> 90.3 ms | -33.8% (-35.9%, -26.3%) | +68.2% |
+| stock -> server | 180.9 -> 89.2 ms | -26.8% (-29.2%, -20.7%) | +60.7% |
+| stock -> CUDA | 180.9 -> 150.8 ms | -17.5% (-19.0%, -14.1%) | +20.1% |
+| stock -> all | 180.9 -> 79.5 ms | -37.0% (-38.2%, -31.6%) | +81.9% |
 
-At N=8 the server patches give +2.9% throughput (not significant) and the CUDA patches +14.0%. With the CUDA patches
-alone, 95% of the score differences at N=32 are at most 0.0001.
+At N=8 the server patches give +48.4% throughput (P95 -33.8%) and the CUDA patches +10.5% (P95 -5.2%, CI -18.3% to
++2.6%). With the CUDA patches alone, 95% of the score differences at N=32 are at most 0.0001.
 
 ### 4.3 Against vLLM
 
@@ -201,18 +230,16 @@ Same sessions, P50 / P95 in ms (`results/ab-holdout/ab-stock-vllm.json`, `ab-all
 
 | N | stock | patched | vLLM |
 | --- | --- | --- | --- |
-| 1 | 13.7 / 27.4 | 13.9 / 28.0 | 6.3 / 16.1 |
-| 8 | 41.5 / 61.0 | 35.0 / 49.6 | 19.8 / 27.4 |
-| 32 | 190.6 / 227.1 | 90.3 / 150.3 | 41.3 / 50.9 |
+| 1 | 13.3 / 29.7 | 14.5 / 32.8 | 6.0 / 14.9 |
+| 8 | 40.2 / 59.0 | 28.1 / 36.3 | 17.8 / 25.6 |
+| 32 | 180.9 / 219.8 | 79.5 / 138.5 | 39.5 / 49.6 |
 
-vLLM serves this workload about twice as fast as patched llama.cpp: at N=32 its throughput is 121% higher than
-patched and 271% higher than stock. These two figures leave out one vLLM request that stalled for 34.6 s, with no
-warning in vLLM's log; with it, vLLM's summed time at N=32 exceeds stock's. vLLM is also faster at N=1, where
-nothing is shared: it replays CUDA graphs, while llama.cpp launches about 750 kernels per decode at about 10 us
-each under WSL2.
+vLLM serves this workload about twice as fast as patched llama.cpp: at N=32 its throughput is 100% higher than
+patched and 265% higher than stock, at N=8 36% higher than patched. vLLM is also faster at N=1, where nothing is
+shared: it replays CUDA graphs, while llama.cpp launches about 750 kernels per decode at about 10 us each under WSL2.
 
 Most of vLLM's lead comes from its prefix cache. In a separate session without it (`--no-enable-prefix-caching`,
-`results/configs/vllm-noapc-stock-vllm-noapc.json`), vLLM's N=32 P50 was 138.4 ms against 185.9 ms for stock in
+`results/configs/vllm-noapc-stock-vllm-noapc.json`), vLLM's N=32 P50 was 133.2 ms against 170.0 ms for stock in
 that session, slower than patched llama.cpp. Scores agree: at N=32 the top-1 document matches stock for every
 request, the largest score difference is 0.26 (bf16 against Q8_0 weights) and nDCG@10 changes by -0.003.
 
@@ -222,15 +249,15 @@ Same protocol with the 4B model (`results/model-4b/`):
 
 | N=32 | stock | patched | vLLM |
 | --- | --- | --- | --- |
-| P50 | 612.4 ms | 259.0 ms | 269.6 ms |
-| P95 | 737.8 ms | 462.2 ms | 639.4 ms |
-| Throughput against stock | | +83.0% | +40.2% |
+| P50 | 614.7 ms | 266.9 ms | 256.7 ms |
+| P95 | 733.2 ms | 519.1 ms | 625.3 ms |
+| Throughput against stock | | +71.6% | +41.7% |
 
-The patches gain more with the larger model (+83.0% against +68.2%, P95 -37.4% with CI -38.1% to -30.2%), because
-the prefix and the masked blocks cost more compute per token. At N=32 patched llama.cpp now completes requests 30%
-faster than vLLM; at N=8 vLLM is faster (P50 53.5 against 120.8 ms, 37% higher throughput). With this model the
-work is compute-bound, and llama.cpp's int8 kernels for Q8_0 weights do less work than vLLM's bf16 ones, so this
-comparison mixes the weight format with the frameworks.
+The patches cut the N=32 P95 by 29.2% (CI -29.9% to -21.9%) and raise N=8 throughput by 67.7%. Patched llama.cpp
+completes N=32 requests 21% faster than vLLM and N=8 requests 7% faster; at N=8 vLLM has the lower median (52.5
+against 67.8 ms) and the longer tail (P95 165.2 against 129.8 ms). With this model the work is compute-bound, and
+llama.cpp's int8 kernels for Q8_0 weights do less work than vLLM's bf16 ones, so this comparison mixes the weight
+format with the frameworks.
 
 ### 4.5 Other server configurations
 
@@ -238,21 +265,19 @@ All four patches against stock (`results/configs/`):
 
 | Configuration | stock N=32 P50 | N=8 throughput | N=32 throughput | N=32 P95 (95% CI) |
 | --- | --- | --- | --- | --- |
-| `-np 32 -kvu -ub 2048` (section 4.1) | 190.6 ms | +17.5% | +68.2% | -33.8% (-35.9%, -26.3%) |
-| `-np 32 -kvu -ub 512` | 255.8 ms | +21.0% | +56.0% | -27.8% (-30.1%, -22.8%) |
-| server defaults (4 slots, unified KV, `-ub 512`) | 259.7 ms | +12.7% | +12.4% | -11.4% (-18.8%, -8.2%) |
-| `-np 32 -ub 2048`, split KV | 445.8 ms | +3.1% | +7.1% | -6.0% (-8.8%, -2.5%) |
+| `-np 32 -kvu -ub 2048` (section 4.1) | 180.9 ms | +57.7% | +81.9% | -37.0% (-38.2%, -31.6%) |
+| `-np 32 -kvu -ub 512` | 236.6 ms | +33.9% | +34.2% | -7.5% (-14.8%, +1.5%) |
+| server defaults (4 slots, unified KV, `-ub 512`) | 262.8 ms | +21.4% | +20.1% | -8.9% (-24.9%, -1.7%) |
+| `-np 32 -ub 2048`, split KV | 450.2 ms | -4.1% | -1.5% | +5.3% (-5.0%, +12.2%) |
 
-- With `-ub 512` the sharing threshold drops to 512 tokens, so groups of 8 share as well.
-- With 4 slots a group has at most 3 children and must save 512 tokens, so a prefix needs at least 171 tokens;
-  this workload's prefixes are shorter, and the gain comes from the CUDA patches.
-- With split KV, which llama-server uses whenever `-np` is set without `-kvu`, stock is about 2.3 times slower at
-  N=32 than with a unified cache. Before 0001 required a unified cache, sharing made N=32 requests slower there:
-  throughput -5.0%, P95 +4.3% (CI +1.1%, +9.2%) for the server patches against stock
-  (`results/configs/splitkv-sharing-stock-server.json`). Now the patched builds evaluate the same prompt tokens as
-  stock and return the same scores. The server patches alone still show N=32 throughput -1.7% and P95 +6.1% (CI
-  -1.9%, +10.2%), and an N=8 P95 of +11.8% (CI +0.9%, +21.6%); they run the stock path here, so these differences
-  are variation between sessions in this slow configuration, which the query bootstrap does not cover.
+- With a 512-token batch fewer documents fit after the end of the prefix, so fewer share it: the server evaluates
+  25.2% fewer prompt tokens than stock with `-np 32 -ub 512` and 22.2% fewer with the defaults, against 38.7% with
+  `-ub 2048`. With `-ub 512` the shorter metatool prompts still gain a lot (N=32 P95 -63.5%) and the longer apibank
+  prompts little (-3.1%), so the P95 of all requests changes by an amount the interval does not resolve.
+- With split KV, which llama-server uses whenever `-np` is set without `-kvu`, stock is about 2.5 times slower at
+  N=32 than with a unified cache. The patched builds share nothing there: they evaluate the same prompt tokens as
+  stock and return the same scores, and the differences above are variation between sessions in this slow
+  configuration, which the query bootstrap does not cover.
 
 ### 4.6 Open loop
 
@@ -262,14 +287,13 @@ so under overload it approaches the capacity:
 
 | Arrival rate (/s) | 2 | 4 | 6 | 8 | 10 | 12 |
 | --- | --- | --- | --- | --- | --- | --- |
-| stock completed (/s) | 1.94 | 4.54 | 5.73 | 7.69 | 7.63 | 7.41 |
-| stock P50 / P95 | 178 / 380 ms | 221 / 694 ms | 282 / 819 ms | 3.3 / 6.0 s | 4.2 / 11.0 s | 14.4 / 28.3 s |
-| patched completed (/s) | 1.95 | 4.59 | 5.74 | 8.75 | 9.70 | 12.09 |
-| patched P50 / P95 | 108 / 165 ms | 121 / 206 ms | 126 / 267 ms | 140 / 440 ms | 149 / 546 ms | 506 ms / 5.9 s |
+| stock completed (/s) | 1.94 | 4.54 | 5.73 | 7.65 | 7.61 | 7.39 |
+| stock P50 / P95 | 176 / 377 ms | 225 / 698 ms | 290 / 896 ms | 3.4 / 6.0 s | 4.3 / 11.2 s | 14.6 / 28.5 s |
+| patched completed (/s) | 1.95 | 4.59 | 5.75 | 8.75 | 9.74 | 12.75 |
+| patched P50 / P95 | 96 / 173 ms | 118 / 249 ms | 122 / 271 ms | 142 / 488 ms | 157 / 519 ms | 345 / 949 ms |
 
-Stock saturates at about 7.6 requests per second. With the patches the P95 is 0.55 s at 10 per second, and at 12
-per second all requests complete but queueing has started (P95 5.9 s). The arrivals are random, so at low rates the
-completed rate can exceed the nominal one.
+Stock saturates at about 7.6 requests per second. With the patches every rate of the sweep completes; at 12 per
+second the P95 is 0.95 s. The arrivals are random, so the completed rate can exceed the nominal one.
 
 ### 4.7 Mixed request sizes
 
@@ -278,26 +302,14 @@ N=32 requests at 2 per second while N=8 requests arrive at the given rate (`scri
 
 | N=8 rate | stock N=8 | stock N=32 | patched N=8 | patched N=32 |
 | --- | --- | --- | --- | --- |
-| 10/s | 58 / 239 ms | 258 / 701 ms | 41 / 91 ms | 117 / 289 ms |
-| 20/s | 105 / 625 ms | 0.37 / 3.5 s | 55 / 137 ms | 170 / 548 ms |
-| 30/s | 1.7 / 6.1 s | 3.2 / 7.1 s | 81 / 279 ms | 0.33 / 2.2 s |
-| 40/s | 13.7 / 30.0 s | 18.7 / 30.7 s | 1.8 / 3.9 s | 20.9 / 43.4 s |
+| 10/s | 58 / 246 ms | 258 / 751 ms | 30 / 62 ms | 115 / 291 ms |
+| 20/s | 118 / 694 ms | 0.38 / 3.7 s | 31 / 91 ms | 126 / 402 ms |
+| 30/s | 2.0 / 7.0 s | 3.4 / 7.1 s | 40 / 181 ms | 145 / 706 ms |
+| 40/s | 14.3 / 31.0 s | 20.2 / 31.8 s | 76 / 328 ms | 230 ms / 1.36 s |
 
-Up to 30 per second the patched server is faster for both sizes. At 40 per second stock is overloaded for both
-sizes (23.6 N=8 requests completed per second), while the patched server still completes 37.7 N=8 requests per
-second, but its N=32 requests wait for 32 free slots at once and their P95 reaches 43 s. The wait varies between
-runs: four earlier runs with the previous version of the patches reached a P95 of 15 to 26 s already at 30
-per second.
-
-Three ways around this starvation were tried. Splitting a waiting group, at once or after 300 or 1000 ms, evaluates
-the prefix again for every split-off document and made throughput worse exactly when the server was loaded (an
-N=32-only open loop at 12 per second completed 8.6 to 9.5 requests per second, against 10.6 to 10.8 without
-splitting). A fifth patch let a waiting group take free slots before newer tasks; it removed the starvation (N=32
-P95 at 30 per second from 15 to 26 s down to about 1.2 s) but raised the N=8 P95 from about 0.6 s to 1.7 to 2.0 s,
-and a code review found that it could stall deferred requests while a long task ran, start groups out of arrival
-order, and leave a request waiting behind a deferred slot save. It was dropped. The fix that remains open is to
-start a group on the slots that are free and keep its prefix in the KV cache for the children that start later
-(section 7).
+The patched server is faster for both sizes at every rate. At 40 per second stock is overloaded (it completes 23.2
+N=8 requests per second), while the patched server keeps up with all arrivals (41.9 per second). Each point is one
+run of 40 seconds.
 
 ### 4.8 FA kernel
 
@@ -347,12 +359,22 @@ wide per-round ranges, so no change is measurable: only the first two ubatches o
 
 ## 5. Design notes
 
-**Why all skipping happens before the main loop.** The first version kept a bitmap of visible blocks and looked it
-up inside the K/V loop. It worked, but made single-sequence prefill 3.6% to 7.4% slower at kernel level. The MMA
-kernel already uses all 255 registers and spills; in a controlled experiment every extra value kept alive from one
-loop iteration to the next added about 0.8%. A copy of the stock loop for tiles without holes did not help either
-(+2.9% to +4.8%), because registers are allocated per function. The final design therefore decides everything in
-the scan and at the call site, and the loop is the stock loop.
+**Why the prefix is not a task of its own.** An earlier version of 0001 (repository commit 0eff827) used the parent
+and child tasks that llama-server has for `/v1/systemone`
+([ggml-org/llama.cpp#29818](https://github.com/ggml-org/llama.cpp/pull/29818)): a parent evaluated the prefix in a
+decode of its own and copied its cells to the children. That decode cost about 13 ms under WSL2, so a group shared
+only if it saved at least one ubatch of tokens, and N=8 requests did not share at all (N=8 throughput +17.5% for
+all patches). A group also started only when all its slots were free at once: under mixed load at 40 N=8 requests
+per second the N=32 requests waited for 32 free slots, and their P95 reached 43 s. Evaluating the prefix in the
+same batch as the documents removes the extra decode, the threshold and the waiting; the cost is that documents
+starting in a later batch evaluate the prefix again.
+
+**Why all skipping happens before the main loop.** The first version of 0003 kept a bitmap of visible blocks and
+looked it up inside the K/V loop. It worked, but made single-sequence prefill 3.6% to 7.4% slower at kernel level.
+The MMA kernel already uses all 255 registers and spills; in a controlled experiment every extra value kept alive
+from one loop iteration to the next added about 0.8%. A copy of the stock loop for tiles without holes did not help
+either (+2.9% to +4.8%), because registers are allocated per function. The final design therefore decides
+everything in the scan and at the call site, and the loop is the stock loop.
 
 **Why tiles with holes are not rotated.** Shifting the block order to start after the hole was not enough: stock
 rotates each CUDA block's range again for L2 sharing, which put the hole in the middle of the ranges where it cannot
@@ -377,12 +399,16 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   by the new cases: ending every CUDA block one K/V unit early, shortening the order after the hole by one block,
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
-- **Server tests.** The 11 new tests in `test_rerank.py` pass on the patched build. On stock, the 3 tests that
-  expect sharing fail on the token count, as they should, and the others pass. They load Qwen3-Reranker-0.6B, so
-  they are marked `slow`; upstream's other rerank tests use a non-causal model, which never shares.
-- **Scores.** Sharing changes how sequences are batched, which changes rounding: the largest score difference at
-  N=32 is 0.060, while the same documents batched differently in stock move by up to 0.24 in logit space. With one
-  slot (no sharing) 0002's scores are bit-identical to requests of one document.
+- **Server tests.** The 12 new tests in `test_rerank.py` pass on the patched build. On stock the 4 tests that expect
+  sharing fail on the token counts, as they should, and the others pass. They load Qwen3-Reranker-0.6B, so they are
+  marked `slow`; upstream's other rerank tests use a non-causal model, which never shares. During development a
+  temporary assertion required every finished rerank task's sequence to span exactly the positions of its prompt;
+  it held through the tests, the benchmark load and the mixed load.
+- **Scores.** Sharing changes how sequences are batched, which changes rounding (`results/tests/score-batching.txt`).
+  Sent together instead of one at a time, the 32 documents of a request move by up to 0.62 in logit space in stock
+  and by up to 0.77 with the patches, with nearly the same distribution (P95 0.25 and 0.23). The largest change, on
+  `apibank_query_64/apibank_tool_14`, is a candidate that stock itself moves by 0.955 without flash attention and by
+  0.545 on the CPU. With one slot (no sharing) 0002's scores are bit-identical to requests of one document.
 - **Other GPUs.** During development the FA translation units compiled without warnings for sm_75, sm_80, sm_89 and
   sm_90; they were not run there. HIP and MUSA compile the same files with `find_masked` always false and were not
   built.
@@ -391,15 +417,17 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 
 - One GPU (RTX 5080, sm_120) under WSL2 and two model sizes. WSL2 inflates launch overhead and absolute latencies.
   Register pressure differs on other architectures, so the single-sequence costs of 0003 need measuring there.
-- A sharing group starts only when all its slots are free (section 4.7). Starting it on the free slots and keeping
-  its prefix for later children (a pinned parent slot, or a spare sequence id under `-kvu`) would remove the
-  starvation without evaluating the prefix again.
-- The prefix costs a decode of its own and one copy per child. With a unified cache the prefix tokens could instead
-  go into the first document batch once, tagged with the sequence ids of the parent and all children, which
-  llama.cpp's batch API supports; this would remove the extra decode and the threshold, so that N=8 requests share
-  as well.
+- Documents share the prefix only if they start in the batch that ends it and fit in it. With small batches
+  (`-ub 512`) and long documents few documents share, and documents that start later evaluate the prefix again.
+  Keeping the prefix of a request in the cache for its later documents, as a sequence of its own under `-kvu`, would
+  let them share too, at the price of cells that must be freed when the request ends.
+- The configurations where sharing is off (section 2.1) are excluded by checks in the server and are not covered
+  by the tests, except the classifier pooling override, which was checked by hand.
+- With a KV cache too small for the slots under overload, stock and the patched server both fail requests with
+  "Context size has been exceeded"; the benchmark client records only counts, so these runs do not show whether a
+  request that stock completes can fail with the patches.
 - 0003 decides from shapes alone whether to search for holes, so every single-sequence prefill ubatch of at least
-  256 queries runs a search that finds nothing; long single sequences pay 0.8% to 1.0% in FA kernel time. A hint
+  256 queries runs a search that finds nothing; long single sequences pay 0.4% to 0.9% in FA kernel time. A hint
   from the graph that the K/V view holds several sequences, as the sparse FA path already receives, and a kernel
   instance without the new call site would remove this cost. The scan also runs once per layer although all layers
   share the mask, as stock's does.
@@ -417,6 +445,7 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 | Result | Script | Data in this repository |
 | --- | --- | --- |
 | 4.1 to 4.3 end to end, parts, vLLM | `scripts/ab_holdout.sh` | `results/ab-holdout/` (summaries and pooled raw runs) |
+| 4.1 single-document requests | `scripts/ab_holdout.sh` with `SIZES=1 SESSIONS=4 ROUNDS=20` | `results/ab-holdout/n1-only.txt` |
 | 4.3 vLLM without prefix caching, 4.5 other configurations | `scripts/ab_holdout.sh` with `VLLM_ARGS`, `SERVER_ARGS` | `results/configs/` |
 | 4.4 4B model | `scripts/ab_holdout.sh` with `MODEL` | `results/model-4b/` |
 | 4.6 open loop | `scripts/openloop.sh` | `results/openloop/` |

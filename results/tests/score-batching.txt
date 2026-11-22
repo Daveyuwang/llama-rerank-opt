@@ -1,0 +1,20 @@
+How much batching alone moves the scores, for report section 6. Each line: one request with N documents against N
+requests with one document each, difference in logit space (scripts/check_separate.py of the development runs,
+held-out queries, Qwen3-Reranker-0.6B Q8_0, RTX 5080). "patched" is b94959a with patches 0001 to 0004, measured with a
+revision of 0001 that differs from the final one only in when a document may join a shared prefix; the final run
+(results/ab-holdout) gives the same score for apibank_query_64/apibank_tool_14 in the request of 32 (0.5350).
+
+-np 32 -kvu -b 8192 -ub 2048 -fa on, all held-out queries, two repeats of the request with N documents
+  stock    N=8:  320 scores, |dlogit| p50 0.075 p95 0.267 p99 0.323 max 0.327
+  stock    N=32: 1280 scores, |dlogit| p50 0.082 p95 0.251 p99 0.341 max 0.624
+  patched  N=8:  320 scores, |dlogit| p50 0.072 p95 0.208 p99 0.288 max 0.308
+  patched  N=32: 1280 scores, |dlogit| p50 0.082 p95 0.234 p99 0.339 max 0.773
+    largest: apibank_query_64 apibank_tool_14: separate 0.7136, together 0.5350 (dlogit 0.773)
+
+The same flags with -fa off (neither flash-attention kernel nor 0003 and 0004 run), apibank_query_64, N=32
+  stock    largest: apibank_tool_14: separate 0.7791, together 0.5759 (dlogit 0.955)
+  patched  largest: apibank_tool_14: separate 0.7791, together 0.6178 (dlogit 0.780)
+
+CPU (-ngl 0), apibank_query_64, apibank_query_40, metatool_which_query_168, N=32
+  stock    96 scores, max dlogit 0.545 (apibank_query_64 apibank_tool_14: separate 0.6840, together 0.7888)
+  patched  96 scores, max dlogit 0.410

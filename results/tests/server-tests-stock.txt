@@ -1,5 +1,6 @@
 pytest -m slow -k 'shared_prefix or tokenize_query_once' unit/test_rerank.py, server: stock
-FAILED unit/test_rerank.py::test_rerank_shared_prefix[8-True-documents0-True]
-FAILED unit/test_rerank.py::test_rerank_shared_prefix[3-True-documents1-True]
-FAILED unit/test_rerank.py::test_rerank_shared_prefix[4-True-documents2-True]
-3 failed, 8 passed, 18 deselected in 49.62s
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[8-256-True-documents0-True]
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[3-256-True-documents1-True]
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[4-64-True-documents2-True]
+FAILED unit/test_rerank.py::test_rerank_shared_prefix_token_counts - assert [...
+4 failed, 8 passed, 18 deselected in 12.57s
