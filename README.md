@@ -20,6 +20,7 @@ ubatch that holds many short prompts.
 | `0002-server-rerank-tokenize-query-once` | Tokenizes the template and query once per request instead of once per document. Applies after 0001. |
 | `0003-cuda-fa-skip-masked-kv` | The FA mask scan also finds, per query tile, the first visible K/V block and the longest fully masked run; the MMA kernel skips them through its block order, with an unchanged main loop. Adds test-backend-ops cases. |
 | `0004-cuda-fa-whole-tiles-sm120` | On sm_120 GPUs, schedules whole tiles instead of stream-k when the K/V length is at most twice the query count. |
+| `0005-cuda-graph-rerank-buckets` | Keys `ggml-cuda`'s CUDA Graph cache by topology/shape/pointer hash with bounded LRU eviction (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) and pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, enabling steady-state CUDA Graph replay on variable-length prompts. Applies after 0001. |
 
 The patches apply to llama.cpp [b94959a](https://github.com/ggml-org/llama.cpp/commit/b94959a64d011915d77a5381c7d4846dcda99530).
 They are not part of upstream llama.cpp. [docs/report.md](docs/report.md) explains the design and all measurements.
@@ -47,11 +48,22 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
 - Server patches alone (0001, 0002) at N=32: throughput +60.7%, P95 -26.8%; the server processes 39.7% fewer
   prompt tokens. CUDA patches alone (0003, 0004): throughput +20.1%, P95 -17.5%.
 - At N=8: throughput +57.7%, P95 -38.5%, mostly from the server patches (+48.4% alone).
-- At N=1 nothing is shared. In 1,600 single-document requests per build, the patched server had 1.3% lower
-  throughput than stock and a 3.8% lower P95.
+- At N=1 nothing is shared. With `0001` to `0004`, 1,600 single-document requests per build showed 1.3% lower
+  throughput and 3.8% lower P95 than stock. Adding `0005` (shape-bucketed CUDA Graph replay) cuts N=1 P50 from 11.4
+  to 8.5 ms, cuts N=1 P95 by 61.0% (29.0 to 11.3 ms, ahead of vLLM APC-ON's 14.9 ms), and lifts N=1 throughput by
+  +52.6% (`metatool` +66.2%, P50 7.1 ms / P95 10.2 ms); on N=8 `metatool`, P95 drops 50.9% to 17.0 ms and throughput
+  rises +42.9%, beating vLLM APC-ON (17.2 / 24.7 ms). On N=32, `0005` adds another +6.9% throughput (`metatool`
+  +12.5%, P50 29.0 ms vs vLLM 38.4 ms) with 100% top-1 agreement and +14 MiB VRAM for 6 cached buckets
+  (`docs/report.md`, sections 4.10 and 4.11).
+- In four fresh 0.6B holdout sessions, enabling `0005` reduced single-document P95 from 33.7 to 10.4 ms. For APIBank
+  at N=8, P95 fell from 32.6 to 30.7 ms while median latency rose from 28.0 to 29.6 ms. The default keeps padding
+  enabled on this configuration. [Padding comparison](docs/report.md#412-isolating-the-effect-of-rerank-padding)
 - vLLM's prefix caching gives it most of its lead with the small model: without it, vLLM takes 133 ms at N=32
-  (P50), slower than patched llama.cpp. With the 4B model, patched llama.cpp completes N=32 requests 21% faster
-  than vLLM and N=8 requests 7% faster; there int8 kernels for Q8_0 weights do less work than vLLM's bf16 ones.
+  (P50), slower than patched llama.cpp. Nsight Systems profiling (`results/profile/`) confirms that on cold unseen
+  N=32 `apibank` requests `all` (122 to 128 ms) beats vLLM (143 to 145 ms), and repeating the same request across
+  rounds triggers cross-request APC in vLLM (143.4 to 43.0 ms). With the 4B model, patched llama.cpp completes N=32
+  requests 21% faster than vLLM and N=8 requests 7% faster; there int8 kernels for Q8_0 weights do less work than
+  vLLM's bf16 ones.
 - The top-1 document differs from stock in 2 of 200 N=32 requests, both of one query whose two best candidates
   score below 0.001. The largest score change is 0.21, on a candidate whose score stock itself changes by a similar
   amount when the same documents are batched differently (`docs/report.md`, section 6).
@@ -64,6 +76,13 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
   patches all 12 requests per second complete with a P95 latency of 0.95 s.
 - Mixed load, N=32 requests at 2 per second while N=8 requests arrive at 40 per second: N=32 P95 1.36 s patched
   against 31.8 s for stock.
+- In a three-session test at that load, N=32 P95 was 947 ms with four patches, 889 ms with five patches and padding
+  off, and 924 ms with padding on. Padding reduced N=8 P95 from 233 to 230 ms. All 49,335 measured requests over both
+  tested loads completed successfully. [Concurrent padding comparison](docs/report.md#413-cuda-graph-padding-under-concurrent-mixed-load)
+- In a local tool-calling agent with a warm Qwen3-8B planner, switching from the stock reranker to five patches
+  cut instruction-to-SQL-result P95 from 375.6 to 314.3 ms. Both returned the same tools and answers on all 64
+  paired attempts. Giving the planner all 32 tools directly had the lowest median and used 4.62 GiB less peak GPU
+  memory. [Agent latency, correctness and memory](docs/tool-agent.md#results-on-the-rtx-5080)
 - Correctness: all 4,464 FA cases of test-backend-ops pass; the new server tests show that shared and separate
   evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
   tokens are skipped, and that the query part tokenized once gives bit-identical scores.
@@ -83,6 +102,32 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
 - Measured on one GPU (RTX 5080) under WSL2.
 
+## Replay the tool-agent results on CPU
+
+From the repository root on Linux or WSL2, run the following with Python 3 and standard shell tools.
+It prints the cache-on and cache-off tables from the recorded requests and GPU memory samples, then compares
+each full JSON summary with the committed result. A successful replay ends with `Both summaries match.`
+
+```sh
+(
+    set -eu
+    mkdir -p runs
+    replay=$(mktemp -d runs/tool-agent-replay.XXXXXX)
+    for cache in cache-on cache-off; do
+        echo "$cache"
+        mkdir "$replay/$cache"
+        tar -xzf "results/tool-agent/$cache.tar.gz" -C "$replay/$cache"
+        python3 -B scripts/tool_agent_summary.py "$replay/$cache" --json "$replay/$cache.json"
+        diff -u "results/tool-agent/$cache.json" "$replay/$cache.json"
+    done
+    echo 'Both summaries match.'
+)
+```
+
+Each table covers the same 16 tasks, with four attempts per task and policy. Latency is in milliseconds and
+includes failures. The [tool-agent report](docs/tool-agent.md#results-on-the-rtx-5080) gives the task definitions,
+GPU settings and instructions for collecting new measurements.
+
 ## Try it
 
 You need Linux or WSL2, an NVIDIA GPU with the CUDA toolkit, CMake, git, curl, Python 3 (standard library only) and,
@@ -92,7 +137,7 @@ for the model download, the `hf` command from `huggingface_hub`. From this repos
 git clone https://github.com/ggml-org/llama.cpp
 git -C llama.cpp checkout b94959a64d011915d77a5381c7d4846dcda99530
 cp -r llama.cpp llama.cpp-stock
-scripts/apply_patches.sh llama.cpp     # all four patches
+scripts/apply_patches.sh llama.cpp     # all five patches
 scripts/build.sh llama.cpp             # llama-server, llama-bench and test-backend-ops in llama.cpp/build/bin
 scripts/build.sh llama.cpp-stock
 ```
@@ -148,11 +193,13 @@ The server scripts need `MODEL` and take servers as `NAME=PATH`, the first one b
 
 | Script | Measures | Recorded output |
 | --- | --- | --- |
-| `scripts/ab_holdout.sh` | held-out A/B; `SERVER_ARGS` sets another server configuration, `vllm:DIR` adds vLLM | `results/ab-holdout/`, `results/configs/`, `results/model-4b/` |
+| `scripts/ab_holdout.sh` | held-out A/B; `SERVER_ARGS` sets another server configuration, `vllm:DIR` adds vLLM | `results/ab-holdout/`, `results/configs/`, `results/model-4b/`, `results/cuda-graph/` |
 | `scripts/openloop.sh` | Poisson arrivals of N=32 requests at fixed rates | `results/openloop/` |
 | `scripts/mixed_load.sh` | N=8 and N=32 requests arriving together | `results/mixed/` |
 | `scripts/fa_kernel_ab.sh` | FA kernel time with test-backend-ops, rotated build order | `results/kernel/` |
 | `scripts/prefill_bench.sh` | single-sequence prefill with llama-bench, rotated build order | `results/prefill/` |
+| `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py` | Nsight Systems 0.6B timeline attribution for llama.cpp and vLLM | `results/profile/` |
+| `scripts/ncu_fa.sh` | FA per-kernel breakdown (`MODE=nsys`) and Nsight Compute counters (`MODE=ncu`) | `results/profile/` |
 
 The FA correctness tests run with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
 kernel A/B the stock build needs the new test cases, so before building it run
@@ -164,10 +211,11 @@ kernel A/B the stock build needs the new test cases, so before building it run
 
 | Path | Content |
 | --- | --- |
-| `patches/` | the four patches, in application order |
-| `scripts/` | apply, build, workload, benchmarks |
+| `patches/` | the five patches, in application order |
+| `scripts/` | apply, build, workload, benchmarks, profiling |
 | `results/` | recorded measurements, described in [results/README.md](results/README.md) |
 | `docs/report.md` | design, method, results and limitations |
+| `docs/cuda-graph-plan.md` | Nsight profiling and CUDA Graph milestone plan |
 
 ## License
 

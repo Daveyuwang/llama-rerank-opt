@@ -1,0 +1,221 @@
+{
+  "policies": {
+    "direct": {
+      "requests": 64,
+      "correct": 56,
+      "in_menu": 64,
+      "total_p50_ms": 455.0529784999924,
+      "total_p95_ms": 826.2415839999449,
+      "select_p95_ms": 0.0011900000345121953,
+      "planner_p95_ms": 826.2070639999592,
+      "mean_prompt_tokens": 2383.3125,
+      "failed_tasks": [
+        "p03",
+        "p04"
+      ],
+      "mean_cached_tokens": 0,
+      "reused_fraction": 0.0,
+      "requests_reusing_tokens": 0,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 28,
+          "in_menu": 32,
+          "total_p50_ms": 457.4559625000063,
+          "total_p95_ms": 828.6415339999849,
+          "select_p95_ms": 0.001610000026630587,
+          "planner_p95_ms": 828.5717720000321,
+          "mean_prompt_tokens": 2383.3125,
+          "failed_tasks": [
+            "p03",
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 7406,
+            "peak_mib": 7462,
+            "samples": 161
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 28,
+          "in_menu": 32,
+          "total_p50_ms": 454.02827899994236,
+          "total_p95_ms": 826.2415839999449,
+          "select_p95_ms": 0.0011900000345121953,
+          "planner_p95_ms": 826.2070639999592,
+          "mean_prompt_tokens": 2383.3125,
+          "failed_tasks": [
+            "p03",
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 7406,
+            "peak_mib": 7462,
+            "samples": 160
+          }
+        }
+      }
+    },
+    "stock": {
+      "requests": 64,
+      "correct": 60,
+      "in_menu": 64,
+      "total_p50_ms": 350.44299899999487,
+      "total_p95_ms": 397.84923499996694,
+      "select_p95_ms": 110.26429800000415,
+      "planner_p95_ms": 290.9356140000341,
+      "mean_prompt_tokens": 400.9375,
+      "failed_tasks": [
+        "p04"
+      ],
+      "mean_cached_tokens": 0,
+      "reused_fraction": 0.0,
+      "requests_reusing_tokens": 0,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 353.3472725000024,
+          "total_p95_ms": 397.84923499996694,
+          "select_p95_ms": 110.26429800000415,
+          "planner_p95_ms": 292.65686100001176,
+          "mean_prompt_tokens": 400.9375,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12123,
+            "peak_mib": 12189,
+            "samples": 119
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 346.43020900000465,
+          "total_p95_ms": 404.41296000000193,
+          "select_p95_ms": 142.56684299999733,
+          "planner_p95_ms": 290.9356140000341,
+          "mean_prompt_tokens": 400.9375,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12123,
+            "peak_mib": 12189,
+            "samples": 119
+          }
+        }
+      }
+    },
+    "patched": {
+      "requests": 64,
+      "correct": 60,
+      "in_menu": 64,
+      "total_p50_ms": 298.9932065000289,
+      "total_p95_ms": 332.12797400000227,
+      "select_p95_ms": 38.513804999979584,
+      "planner_p95_ms": 296.25597000000425,
+      "mean_prompt_tokens": 401.3125,
+      "failed_tasks": [
+        "p04"
+      ],
+      "mean_cached_tokens": 0,
+      "reused_fraction": 0.0,
+      "requests_reusing_tokens": 0,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 303.80241299999966,
+          "total_p95_ms": 342.71715500000255,
+          "select_p95_ms": 38.513804999979584,
+          "planner_p95_ms": 304.122188000008,
+          "mean_prompt_tokens": 401.3125,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12125,
+            "peak_mib": 12193,
+            "samples": 103
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 294.5084150000241,
+          "total_p95_ms": 328.829068999994,
+          "select_p95_ms": 39.54913999996279,
+          "planner_p95_ms": 288.67050299999164,
+          "mean_prompt_tokens": 401.3125,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 0,
+          "reused_fraction": 0.0,
+          "requests_reusing_tokens": 0,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12125,
+            "peak_mib": 12193,
+            "samples": 101
+          }
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "direct_to_patched": {
+      "matched_correct": 56,
+      "matched_p95_ms": {
+        "direct": 828.6415339999849,
+        "patched": 328.829068999994
+      },
+      "gained_tasks": [
+        "p03"
+      ],
+      "lost_tasks": []
+    },
+    "stock_to_patched": {
+      "matched_correct": 60,
+      "matched_p95_ms": {
+        "stock": 397.84923499996694,
+        "patched": 332.12797400000227
+      },
+      "gained_tasks": [],
+      "lost_tasks": []
+    }
+  }
+}

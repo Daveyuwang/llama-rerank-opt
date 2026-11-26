@@ -1,0 +1,221 @@
+{
+  "policies": {
+    "direct": {
+      "requests": 64,
+      "correct": 56,
+      "in_menu": 64,
+      "total_p50_ms": 182.76997550000118,
+      "total_p95_ms": 553.022270999989,
+      "select_p95_ms": 0.0008399999842367833,
+      "planner_p95_ms": 552.9998510000098,
+      "mean_prompt_tokens": 2383.3125,
+      "failed_tasks": [
+        "p03",
+        "p04"
+      ],
+      "mean_cached_tokens": 2364.1875,
+      "reused_fraction": 0.9919754543308945,
+      "requests_reusing_tokens": 64,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 28,
+          "in_menu": 32,
+          "total_p50_ms": 179.0513094999966,
+          "total_p95_ms": 553.022270999989,
+          "select_p95_ms": 0.0008199999967928306,
+          "planner_p95_ms": 552.9998510000098,
+          "mean_prompt_tokens": 2383.3125,
+          "failed_tasks": [
+            "p03",
+            "p04"
+          ],
+          "mean_cached_tokens": 2364.25,
+          "reused_fraction": 0.9920016783363491,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 7406,
+            "peak_mib": 7462,
+            "samples": 76
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 28,
+          "in_menu": 32,
+          "total_p50_ms": 193.06974200000582,
+          "total_p95_ms": 558.9380340000503,
+          "select_p95_ms": 0.0009399999498782563,
+          "planner_p95_ms": 558.8915730000394,
+          "mean_prompt_tokens": 2383.3125,
+          "failed_tasks": [
+            "p03",
+            "p04"
+          ],
+          "mean_cached_tokens": 2364.125,
+          "reused_fraction": 0.9919492303254399,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 7406,
+            "peak_mib": 7462,
+            "samples": 76
+          }
+        }
+      }
+    },
+    "stock": {
+      "requests": 64,
+      "correct": 60,
+      "in_menu": 64,
+      "total_p50_ms": 321.15542099998606,
+      "total_p95_ms": 375.6212809999937,
+      "select_p95_ms": 106.28309999998464,
+      "planner_p95_ms": 273.9135260000012,
+      "mean_prompt_tokens": 400.9375,
+      "failed_tasks": [
+        "p04"
+      ],
+      "mean_cached_tokens": 220.84375,
+      "reused_fraction": 0.5508183943881527,
+      "requests_reusing_tokens": 64,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 317.1781309999986,
+          "total_p95_ms": 358.96407799999963,
+          "select_p95_ms": 101.48127400000817,
+          "planner_p95_ms": 273.6698789999963,
+          "mean_prompt_tokens": 400.9375,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 216.53125,
+          "reused_fraction": 0.5400623538581449,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12123,
+            "peak_mib": 12187,
+            "samples": 111
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 326.44725549999976,
+          "total_p95_ms": 384.748830999996,
+          "select_p95_ms": 107.72443200002613,
+          "planner_p95_ms": 286.9761530000119,
+          "mean_prompt_tokens": 400.9375,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 225.15625,
+          "reused_fraction": 0.5615744349181606,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12123,
+            "peak_mib": 12187,
+            "samples": 110
+          }
+        }
+      }
+    },
+    "patched": {
+      "requests": 64,
+      "correct": 60,
+      "in_menu": 64,
+      "total_p50_ms": 273.34254150001414,
+      "total_p95_ms": 314.33057600000325,
+      "select_p95_ms": 38.42363300000784,
+      "planner_p95_ms": 279.3077939999762,
+      "mean_prompt_tokens": 401.3125,
+      "failed_tasks": [
+        "p04"
+      ],
+      "mean_cached_tokens": 221.03125,
+      "reused_fraction": 0.550770907958262,
+      "requests_reusing_tokens": 64,
+      "sessions": {
+        "1": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 270.6679820000062,
+          "total_p95_ms": 314.33057600000325,
+          "select_p95_ms": 36.94367400001397,
+          "planner_p95_ms": 279.8513019999973,
+          "mean_prompt_tokens": 401.3125,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 216.71875,
+          "reused_fraction": 0.5400249182370347,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12125,
+            "peak_mib": 12191,
+            "samples": 92
+          }
+        },
+        "2": {
+          "requests": 32,
+          "correct": 30,
+          "in_menu": 32,
+          "total_p50_ms": 278.623144000008,
+          "total_p95_ms": 317.84197900000777,
+          "select_p95_ms": 38.55372999998963,
+          "planner_p95_ms": 279.3077939999762,
+          "mean_prompt_tokens": 401.3125,
+          "failed_tasks": [
+            "p04"
+          ],
+          "mean_cached_tokens": 225.34375,
+          "reused_fraction": 0.5615168976794892,
+          "requests_reusing_tokens": 32,
+          "gpu": {
+            "idle_mib": 1205,
+            "planner_mib": 7406,
+            "ready_mib": 12125,
+            "peak_mib": 12191,
+            "samples": 92
+          }
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "direct_to_patched": {
+      "matched_correct": 56,
+      "matched_p95_ms": {
+        "direct": 558.9380340000503,
+        "patched": 308.1273930000066
+      },
+      "gained_tasks": [
+        "p03"
+      ],
+      "lost_tasks": []
+    },
+    "stock_to_patched": {
+      "matched_correct": 60,
+      "matched_p95_ms": {
+        "stock": 375.6212809999937,
+        "patched": 314.33057600000325
+      },
+      "gained_tasks": [],
+      "lost_tasks": []
+    }
+  }
+}
