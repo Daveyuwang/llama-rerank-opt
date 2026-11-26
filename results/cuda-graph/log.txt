@@ -1,0 +1,33 @@
+== session 1: all
+{"n": 1, "batches": 100, "p50_ms": 12.076207499831071, "p95_ms": 21.992067999690335, "candidates_per_active_second": 76.31891828438489, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 26.572517500198956, "p95_ms": 36.69027899968569, "candidates_per_active_second": 301.86989844603073, "ndcg10": 0.9005524762396289}
+{"n": 32, "batches": 100, "p50_ms": 119.96134350010834, "p95_ms": 225.7201380002698, "candidates_per_active_second": 303.9640521883823, "ndcg10": 0.7543713720455473}
+prompt tokens processed in the measured rounds: 550964 
+== session 1: graph
+{"n": 1, "batches": 100, "p50_ms": 8.418963499934762, "p95_ms": 11.97127899968109, "candidates_per_active_second": 113.14816146400631, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 23.210583000036422, "p95_ms": 36.20283999998719, "candidates_per_active_second": 329.7718384249376, "ndcg10": 0.8991351400828974}
+{"n": 32, "batches": 100, "p50_ms": 111.5665690001606, "p95_ms": 197.30429100036417, "candidates_per_active_second": 346.4719430191583, "ndcg10": 0.7580717131463347}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: graph
+{"n": 1, "batches": 100, "p50_ms": 8.565044500073782, "p95_ms": 10.812364999765123, "candidates_per_active_second": 116.30748666144974, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 24.048731499988207, "p95_ms": 37.61290700003883, "candidates_per_active_second": 313.1679555653017, "ndcg10": 0.8991351400828974}
+{"n": 32, "batches": 100, "p50_ms": 113.64759050002249, "p95_ms": 201.3056789996881, "candidates_per_active_second": 343.18459623929317, "ndcg10": 0.7580717131463347}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: all
+{"n": 1, "batches": 100, "p50_ms": 10.965185500026564, "p95_ms": 30.52570999989257, "candidates_per_active_second": 74.08743780142203, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 25.896551500181886, "p95_ms": 41.9737720003468, "candidates_per_active_second": 279.6929575322759, "ndcg10": 0.9005524762396289}
+{"n": 32, "batches": 100, "p50_ms": 115.06223349965694, "p95_ms": 200.77856299985797, "candidates_per_active_second": 343.74471272300457, "ndcg10": 0.7543713720455473}
+prompt tokens processed in the measured rounds: 550964 
+== all -> graph
+A = all.jsonl
+B = graph.jsonl
+  N scope      A P50   B P50   A P95   B P95  P95 chg            95% CI thru chg max|ds| p95|ds|  top1   dNDCG
+  1 all         11.4     8.5    29.0    11.3   -61.0% [ -64.6%, -36.5%]    52.6%  0.0041  0.0021  1.00        
+  1 metatool    10.2     7.1    19.2    10.2   -46.8% [ -73.4%, -37.3%]    66.2%  0.0000  0.0000  1.00        
+  1 apibank     12.3    10.1    30.5    12.0   -60.8% [ -63.5%, -31.9%]    42.4%  0.0041  0.0041  1.00        
+  8 all         26.0    23.4    39.8    37.2    -6.5% [ -47.1%, 180.5%]    10.6%  0.0452  0.0135  1.00 -0.0014
+  8 metatool    15.1    12.4    34.5    17.0   -50.9% [ -66.5%, -19.8%]    42.9%  0.0242  0.0002  1.00  0.0000
+  8 apibank     28.7    30.4    65.4   109.9    68.0% [ -64.1%, 239.7%]    -1.9%  0.0452  0.0156  1.00 -0.0028
+ 32 all        117.7   112.4   219.3   201.3    -8.2% [ -22.8%,   4.9%]     6.9%  0.0533  0.0001  0.99  0.0037
+ 32 metatool    31.8    29.0   164.6   146.3   -11.2% [ -40.1%,  17.1%]    12.5%  0.0475  0.0002  0.98  0.0074
+ 32 apibank    124.1   122.5   272.1   226.1   -16.9% [ -26.6%,   2.6%]     4.9%  0.0533  0.0001  1.00  0.0000

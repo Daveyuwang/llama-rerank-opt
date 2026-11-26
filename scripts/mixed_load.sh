@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mixed open loop per build: held-out N=32 requests arrive at 2 per second while N=8 requests arrive at each rate in
-# R8S (default 10 20 30 40 per second), DURATION seconds per point (default 40). With patch 0001 an N=32 request is
-# one sharing group that needs 32 free slots at once, so this load shows whether small requests starve it.
+# R8S (default 10 20 30 40 per second), DURATION seconds per point (default 40). This measures how arrivals of
+# small requests affect the completion rate and queue-inclusive latency of larger requests.
 # usage: MODEL=model.gguf scripts/mixed_load.sh OUT_DIR NAME=SERVER_BIN ...
 # SERVER_ARGS replaces the server configuration (default: the benchmark configuration of the results).
 set -euo pipefail

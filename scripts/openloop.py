@@ -36,6 +36,27 @@ def p95(values):
     return ordered[math.ceil(len(ordered) * 0.95) - 1]
 
 
+def load_cases(path, partition):
+    groups = defaultdict(list)
+    with open(path, encoding="utf-8-sig") as handle:
+        for line in handle:
+            if line.strip():
+                case = json.loads(line)
+                groups[case["domain"]].append(case)
+    parity = 0 if partition == "dev" else 1
+    cases = [case for group in groups.values() for case in group[parity::2]]
+    random.Random(48).shuffle(cases)
+    return cases
+
+
+def poisson_arrivals(rate, seconds, seed=0):
+    rng = random.Random(int(rate * 1000) + seed)
+    t = rng.expovariate(rate)
+    while t <= seconds:
+        yield t
+        t += rng.expovariate(rate)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", required=True)
@@ -47,24 +68,12 @@ def main():
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    cases = [json.loads(line) for line in open(args.cases, encoding="utf-8-sig") if line.strip()]
-    groups = defaultdict(list)
-    for case in cases:
-        groups[case["domain"]].append(case)
-    parity = 0 if args.partition == "dev" else 1
-    cases = [case for group in groups.values() for case in group[parity::2]]
-    random.Random(48).shuffle(cases)
+    cases = load_cases(args.cases, args.partition)
     requests = [(c["query"], [c["candidates"][i]["text"] for i in c["orders"][str(args.n)]]) for c in cases]
 
     with open(args.out, "x", encoding="utf-8") as output:
         for rate in args.rates:
-            rng = random.Random(int(rate * 1000))
-            arrivals, t = [], 0.0
-            while True:
-                t += rng.expovariate(rate)
-                if t > args.seconds:
-                    break
-                arrivals.append(t)
+            arrivals = list(poisson_arrivals(rate, args.seconds))
             results = [None] * len(arrivals)
 
             def send(i, scheduled, start):

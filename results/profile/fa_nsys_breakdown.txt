@@ -1,0 +1,14 @@
+=== NSYS FA breakdown: stock / multiseq_prefix ===
+=== NSYS FA breakdown: stock / short_causal ===
+=== NSYS FA breakdown: stock / long_causal ===
+=== NSYS FA breakdown: all / multiseq_prefix ===
+=== NSYS FA breakdown: all / short_causal ===
+=== NSYS FA breakdown: all / long_causal ===
+shape            build    |  scan(us)  main(us) fixup(us) |   sum(us) fixup_calls
+----------------------------------------------------------------------------------
+long_causal      all      |     11.65   1091.20     12.99 |   1115.84           1
+long_causal      stock    |      7.78   1080.44     12.96 |   1101.18           1
+multiseq_prefix  all      |      7.90    126.36      0.00 |    134.26           0
+multiseq_prefix  stock    |      5.23    327.05     12.53 |    344.81           4
+short_causal     all      |      4.59    222.36      0.00 |    226.95           0
+short_causal     stock    |      4.30    286.60     12.42 |    303.32           4

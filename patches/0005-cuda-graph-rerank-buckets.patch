@@ -1,0 +1,313 @@
+--- a/ggml/src/ggml-cuda/common.cuh
++++ b/ggml/src/ggml-cuda/common.cuh
+@@ -1405,15 +1405,15 @@
+     int curr_stream_no = 0;
+ 
+ #ifdef USE_CUDA_GRAPH
+-    // Map from first_node_ptr to cuda_graph - allows multiple graphs per context
+-    // when the computation is split across CPU/GPU (e.g., with --n-cpu-moe)
+-    std::unordered_map<const void *, std::unique_ptr<ggml_cuda_graph>> cuda_graphs;
++    // Map from structural graph key (first_node_ptr + topology/shape/data hash) to cuda_graph.
++    // Allows multiple shapes/buckets and CPU/GPU split subgraphs to stay cached without warmup resets.
++    std::unordered_map<uint64_t, std::unique_ptr<ggml_cuda_graph>> cuda_graphs;
+ 
+     int64_t next_graph_eviction_time = 0;
+     int64_t last_graph_use_time = 0;
+ 
+     // defined in ggml-cuda.cu, which includes graph.cuh
+-    ggml_cuda_graph * cuda_graph(const void * first_node_ptr, int64_t time_now = ggml_time_us());
++    ggml_cuda_graph * cuda_graph(uint64_t graph_key, int64_t time_now = ggml_time_us());
+ 
+     // Check if any CUDA graph is enabled for this context (used by kernels that need to know
+     // if graphs are in use without having access to the specific graph key)
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -869,18 +869,28 @@
+ }
+ 
+ #ifdef USE_CUDA_GRAPH
+-ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_ptr, int64_t time_now) {
+-    // Give all cached graphs 10s to be reused after an idle period, without updating each graph.
+-    if (!cuda_graphs.empty() && time_now - last_graph_use_time >= 10'000'000) {
+-        next_graph_eviction_time = time_now + 10'000'000;
++static size_t ggml_cuda_graph_max_cached() {
++    static const size_t max_cached = [] {
++        const char * env = getenv("GGML_CUDA_GRAPH_CACHE_SIZE");
++        const int v = env != nullptr ? atoi(env) : 64;
++        return v > 0 ? (size_t) v : (size_t) 1;
++    }();
++    return max_cached;
++}
++
++ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(uint64_t graph_key, int64_t time_now) {
++    constexpr int64_t idle_evict_us = 60'000'000;
++    // Give all cached graphs idle_evict_us to be reused after an idle period, without updating each graph.
++    if (!cuda_graphs.empty() && time_now - last_graph_use_time >= idle_evict_us) {
++        next_graph_eviction_time = time_now + idle_evict_us;
+     }
+     last_graph_use_time = time_now;
+ 
+-    // Sweep every 5s during active use, evicting graphs unused for at least 10s.
++    // Sweep every 15s during active use, evicting graphs unused for at least idle_evict_us.
+     if (time_now >= next_graph_eviction_time) {
+-        next_graph_eviction_time = time_now + 5'000'000;
++        next_graph_eviction_time = time_now + 15'000'000;
+         for (auto it = cuda_graphs.begin(); it != cuda_graphs.end(); ) {
+-            if (it->first != first_node_ptr && time_now - it->second->last_used_time >= 10'000'000) {
++            if (it->first != graph_key && time_now - it->second->last_used_time >= idle_evict_us) {
+                 it = cuda_graphs.erase(it);
+             } else {
+                 ++it;
+@@ -888,9 +898,24 @@
+         }
+     }
+ 
+-    auto it = cuda_graphs.find(first_node_ptr);
++    auto it = cuda_graphs.find(graph_key);
+     if (it == cuda_graphs.end()) {
+-        it = cuda_graphs.emplace(first_node_ptr, std::make_unique<ggml_cuda_graph>()).first;
++        const size_t max_cached = ggml_cuda_graph_max_cached();
++        while (cuda_graphs.size() >= max_cached && !cuda_graphs.empty()) {
++            // Prefer evicting an unwarmed/uncaptured entry (0 GPU execs) before evicting a captured graph.
++            auto victim = cuda_graphs.begin();
++            for (auto cur = std::next(victim); cur != cuda_graphs.end(); ++cur) {
++                const bool cur_unwarm = cur->second->instances.empty();
++                const bool vic_unwarm = victim->second->instances.empty();
++                if (cur_unwarm != vic_unwarm) {
++                    if (cur_unwarm) victim = cur;
++                } else if (cur->second->last_used_time < victim->second->last_used_time) {
++                    victim = cur;
++                }
++            }
++            cuda_graphs.erase(victim);
++        }
++        it = cuda_graphs.emplace(graph_key, std::make_unique<ggml_cuda_graph>()).first;
+     }
+     it->second->last_used_time = time_now;
+     return it->second.get();
+@@ -3342,14 +3367,38 @@
+     return use_cuda_graph;
+ }
+ 
+-static const void * ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
+-    return cgraph->nodes[0];
++static uint64_t ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
++    if (!cgraph || cgraph->n_nodes == 0) {
++        return 0;
++    }
++    uint64_t h = 14695981039346656037ULL;
++    auto mix = [&h](uint64_t v) {
++        h ^= v;
++        h *= 1099511628211ULL;
++    };
++    mix((uint64_t) (uintptr_t) cgraph->nodes[0]);
++    mix((uint64_t) cgraph->n_nodes);
++    for (int i = 0; i < cgraph->n_nodes; ++i) {
++        const ggml_tensor * node = cgraph->nodes[i];
++        mix((uint64_t) node->op | ((uint64_t) node->type << 16));
++        mix((uint64_t) (uintptr_t) node->data);
++        for (int d = 0; d < GGML_MAX_DIMS; ++d) {
++            mix((uint64_t) node->ne[d]);
++        }
++        for (int j = 0; j < GGML_MAX_SRC; ++j) {
++            if (node->src[j]) {
++                mix((uint64_t) (uintptr_t) node->src[j]->data);
++                mix((uint64_t) node->src[j]->ne[0]);
++                mix((uint64_t) node->src[j]->ne[1]);
++            }
++        }
++    }
++    return h;
+ }
+ 
+-static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph) {
++static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, uint64_t graph_key) {
+     bool res = false;
+ 
+-    const void * graph_key = ggml_cuda_graph_get_key(cgraph);
+     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
+ 
+     if (cgraph->uid != 0 &&
+@@ -3382,6 +3431,19 @@
+         }
+ 
+         if (res || memcmp(&graph->node_props[i], &prop, sizeof(prop)) != 0) {
++            if (!res && ggml_cuda_graph_debug_enabled()) {
++                const auto & oldp = graph->node_props[i];
++                const char * diff = "node_other";
++                if (memcmp(oldp.node.ne, prop.node.ne, sizeof(prop.node.ne)) != 0) diff = "ne";
++                else if (memcmp(oldp.node.nb, prop.node.nb, sizeof(prop.node.nb)) != 0) diff = "nb";
++                else if (oldp.node.data != prop.node.data) diff = "data";
++                else if (memcmp(oldp.node.op_params, prop.node.op_params, sizeof(prop.node.op_params)) != 0) diff = "op_params";
++                else if (memcmp(oldp.node_src_data_ptrs, prop.node_src_data_ptrs, sizeof(prop.node_src_data_ptrs)) != 0) diff = "src_data";
++                else if (memcmp(oldp.node_src_ne, prop.node_src_ne, sizeof(prop.node_src_ne)) != 0) diff = "src_ne";
++                else if (memcmp(oldp.node_src_nb, prop.node_src_nb, sizeof(prop.node_src_nb)) != 0) diff = "src_nb";
++                GGML_LOG_DEBUG("%s: first diff key=%016llx node[%d] '%s' (%s) field=%s\n",
++                    __func__, (unsigned long long) graph_key, i, cgraph->nodes[i]->name, ggml_op_name(cgraph->nodes[i]->op), diff);
++            }
+             graph->node_props[i] = prop;
+             res = true;
+         }
+@@ -5309,7 +5371,7 @@
+     return 0;
+ }
+ 
+-static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const void * graph_key) {
++static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, uint64_t graph_key) {
+     bool graph_evaluated_or_captured = false;
+ 
+     // flag used to determine whether it is an integrated_gpu
+@@ -5539,7 +5601,7 @@
+ }
+ 
+ #ifdef USE_CUDA_GRAPH
+-static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, const void * graph_key) {
++static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, uint64_t graph_key) {
+     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
+ 
+     if (graph->instances.empty()) {
+@@ -5562,7 +5624,7 @@
+ 
+     bool use_cuda_graph             = false;
+     bool cuda_graph_update_required = false;
+-    const void * graph_key = nullptr;
++    uint64_t graph_key = 0;
+ 
+ #ifdef USE_CUDA_GRAPH
+     graph_key = ggml_cuda_graph_get_key(cgraph);
+@@ -5575,7 +5637,7 @@
+         const bool graph_reused     = cgraph->uid != 0 && cgraph->uid == graph->uid;
+         const bool graph_compatible = graph_reused || ggml_cuda_graph_check_compability(cgraph);
+         if (graph_compatible) {
+-            const bool properties_changed = ggml_cuda_graph_update_required(cuda_ctx, cgraph);
++            const bool properties_changed = ggml_cuda_graph_update_required(cuda_ctx, cgraph, graph_key);
+ 
+             if (!graph->warmup_complete) {
+                 // Warmup: need at least 2 calls with no property change on the 2nd call
+@@ -5799,7 +5861,7 @@
+     }
+ 
+ #ifdef USE_CUDA_GRAPH
+-    const void * graph_key = ggml_cuda_graph_get_key(cgraph);
++    const uint64_t graph_key = ggml_cuda_graph_get_key(cgraph);
+     const bool use_cuda_graph = ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
+ #else
+     const bool use_cuda_graph = false;
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1324,6 +1324,11 @@
+         cparams.n_seq_max  *= 2;
+     }
+ 
++    if (cparams.embeddings && cparams.kv_unified && cparams.pooling_type == LLAMA_POOLING_TYPE_RANK &&
++            cparams.n_seq_max < llama_max_parallel_sequences()) {
++        cparams.n_seq_max = std::max(cparams.n_seq_max, (uint32_t) params.n_parallel + 1);
++    }
++
+     // embeddings need the whole batch in one ubatch, so n_batch must not be larger than n_ubatch
+     // (server.cpp does this check for --embedding, but before the model is loaded)
+     if (cparams.embeddings && cparams.n_batch > cparams.n_ubatch) {
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -3646,16 +3646,60 @@
+             ids.erase(std::remove_if(ids.begin(), ids.end(), [&](int32_t id) { return !slots[id].is_processing(); }), ids.end());
+         }
+ 
++        auto rerank_pad_bucket = [&](int32_t off, int32_t n_tokens, int32_t n_batch_cur) -> int32_t {
++            static const bool enabled = [] {
++                const char * env = getenv("LLAMA_RERANK_GRAPH_BUCKETS");
++                return env == nullptr || atoi(env) != 0;
++            }();
++            if (!enabled || n_tokens <= 0 || n_tokens >= n_batch_cur) {
++                return n_tokens;
++            }
++            if (!llama_get_causal_attn(ctx_tgt) || llama_get_memory(ctx_tgt) == nullptr || !params_base.kv_unified ||
++                    llama_model_is_recurrent(model_tgt) || llama_model_is_hybrid(model_tgt) || n_swa != 0 || ctx_dft != nullptr ||
++                    llama_pooling_type(ctx_tgt) != LLAMA_POOLING_TYPE_RANK || batch.has_embd() ||
++                    (uint32_t) slots.size() >= llama_n_seq_max(ctx_tgt)) {
++                return n_tokens;
++            }
++            for (int32_t i = off; i < off + n_tokens; ++i) {
++                const int32_t sid = batch.tokens[i].id_slot;
++                if (sid < 0 || sid >= (int32_t) slots.size() || !slots[sid].task ||
++                        slots[sid].task->type != SERVER_TASK_TYPE_RERANK || slots[sid].alora_invocation_start >= 0) {
++                    return n_tokens;
++                }
++            }
++            static constexpr int32_t k_buckets[] = { 128, 192, 256, 384, 512, 768, 1024, 1536, 2048 };
++            for (int32_t b : k_buckets) {
++                if (b >= n_tokens && b <= n_batch_cur && b <= batch.n_tokens_alloc) {
++                    return b;
++                }
++            }
++            return n_tokens;
++        };
++
+         int32_t off_next = 0;
+         int32_t n_batch = llama_n_batch(ctx_tgt);
++        bool allow_pad = true;
+         for (int32_t off = 0; off < batch.size(); off = off_next) {
+             const int32_t n_tokens = std::min(n_batch, batch.size() - off);
++            int32_t pad_seq_id = -1;
+             try {
+                 scoped_timer t(t_decode, n_decode);
+                 // TODO @ngxson : maybe handle n_batch == 1 here instead of inside decode()
+ 
+                 batch.render(off, n_tokens);
++                if (allow_pad) {
++                    const int32_t n_bucket = rerank_pad_bucket(off, n_tokens, n_batch);
++                    if (n_bucket > n_tokens) {
++                        pad_seq_id = (int32_t) slots.size();
++                        for (int32_t p = 0; p < n_bucket - n_tokens; ++p) {
++                            batch.view.add(0, p, pad_seq_id, false);
++                        }
++                    }
++                }
+                 bool ok = decode(n_batch, off);
++                if (pad_seq_id >= 0) {
++                    llama_memory_seq_rm(llama_get_memory(ctx_tgt), pad_seq_id, -1, -1);
++                }
+ #ifdef DEBUG_TIMINGS
+                 llama_synchronize(ctx_tgt);
+ #endif
+@@ -3666,11 +3710,20 @@
+ 
+                     // on successful decode, restore the original batch size
+                     n_batch = llama_n_batch(ctx_tgt);
++                    allow_pad = true;
+                 } else {
++                    if (pad_seq_id >= 0) {
++                        // retry without padding first under KV cache pressure
++                        allow_pad = false;
++                        n_batch = llama_n_batch(ctx_tgt);
++                    }
+                     // try again with the updated n_batch
+                     continue;
+                 }
+             } catch (const std::exception & e) {
++                if (pad_seq_id >= 0) {
++                    llama_memory_seq_rm(llama_get_memory(ctx_tgt), pad_seq_id, -1, -1);
++                }
+                 SRV_ERR("decode() failed: %s\n", e.what());
+                 abort_all_slots("decode() failed: " + std::string(e.what()));
+                 break; // stop any further processing
+@@ -4719,8 +4772,8 @@
+         }
+ 
+         bool has_output = false;
+-        for (int i = off; i < off + batch.view.size(); ++i) {
+-            has_output |= batch.tokens[i].output;
++        for (int i = 0; i < batch.view.size(); ++i) {
++            has_output |= batch.view.tokens[i].output;
+         }
+ 
+         // yield to the queue, so we can still handle metrics tasks while decoding
+@@ -4783,7 +4836,7 @@
+             return false; // retry with the updated n_batch
+         } else {
+             // success, apply batch metrics
+-            metrics_post_decode(off, batch.view.size(), has_output);
++            metrics_post_decode(off, std::min(batch.size() - off, batch.view.size()), has_output);
+         }
+ 
+         // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]

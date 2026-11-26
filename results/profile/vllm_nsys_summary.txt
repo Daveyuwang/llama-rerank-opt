@@ -1,0 +1,14 @@
+
+=== nsys_vllm_apc_on_graph (startup_skipped=13, remaining_bursts=36, client_rows=35) ===
+  n1_fixed       (n= 6): wall= 6.17 span= 2.70 gpu= 1.89 idle_in_span= 0.81 host= 3.51 | kern=281 graph_kern=281 (100%)
+  n1_alt         (n= 8): wall= 7.54 span= 3.40 gpu= 2.21 idle_in_span= 1.23 host= 3.73 | kern=295 graph_kern=295 (100%)
+  n1_dev_meta    (n= 5): wall= 6.83 span= 2.71 gpu= 1.90 idle_in_span= 0.74 host= 3.69 | kern=281 graph_kern=281 (100%)
+  n1_dev_api     (n= 5): wall= 9.15 span= 5.17 gpu= 2.97 idle_in_span= 2.21 host= 3.98 | kern=253 graph_kern=253 (100%)
+  N=32 aggregate (7 reqs, 8 GPU bursts): total_wall=608.5 ms, total_gpu=30.1 ms (4.9% GPU active), kern=2136 (100% graph)
+
+=== nsys_vllm_apc_off_graph (startup_skipped=12, remaining_bursts=30, client_rows=35) ===
+  n1_fixed       (n= 6): wall= 6.71 span= 3.41 gpu= 2.49 idle_in_span= 0.90 host= 3.32 | kern=281 graph_kern=281 (100%)
+  n1_alt         (n= 8): wall= 8.00 span= 4.30 gpu= 2.56 idle_in_span= 1.98 host= 3.70 | kern=281 graph_kern=281 (100%)
+  n1_dev_meta    (n= 5): wall= 8.21 span= 4.40 gpu= 2.37 idle_in_span= 1.93 host= 3.75 | kern=281 graph_kern=281 (100%)
+  n1_dev_api     (n= 5): wall= 9.91 span= 5.69 gpu= 3.48 idle_in_span= 2.21 host= 3.99 | kern=253 graph_kern=253 (100%)
+  N=32 aggregate (7 reqs, 2 GPU bursts): total_wall=897.9 ms, total_gpu=7.9 ms (0.9% GPU active), kern=506 (100% graph)
