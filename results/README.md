@@ -1,6 +1,7 @@
 # Recorded results
 
-All measurements ran on llama.cpp b94959a with the patches in this repository, on an RTX 5080 under WSL2. Server
+The five-patch benchmarks ran on llama.cpp b94959a. The standalone prefix-capacity comparison used 4663f9c.
+Both used an RTX 5080 under WSL2. Server
 names: `stock` is the base; `all` is patches 0001 to 0004; `graph` is patches 0001 to 0005; `server` is 0001 and
 0002; `cuda` is 0003 and 0004; `wt` is 0004 alone; `vllm` is vLLM 0.34.0 with its default prefix caching and
 `vllm-noapc` without it. For the kernel
@@ -26,6 +27,7 @@ A/B, `stock` carries the test part of 0003. The kernel and prefill results were 
 | [graph-mixed-load/](graph-mixed-load/) | Concurrent 8- and 32-document requests with four patches, five patches with padding off, and five with padding on. The archive contains scheduled arrivals, dispatch and completion times, response errors, server logs and launch settings. | 4.13 |
 | [tool-agent/](tool-agent/) | Direct tool calling, stock reranking and five-patch reranking on the same 16 tasks. Each cache setting has a summary and an archive with per-attempt calls and answers, GPU memory samples, server logs and settings. | [Agent results](../docs/tool-agent.md#results-on-the-rtx-5080) |
 | `tests/` | summary lines of the FA tests and the server tests; `score-batching.txt` has the score changes that batching causes in stock and with the patches | 6 |
+| [prefix-capacity/](prefix-capacity/README.md) | Stock and standalone patch 0001 at three shared KV sizes, with a matched outcome for each scheduled request | [Per-request results and replay](prefix-capacity/README.md) |
 
 In the A/B summaries, `a_*` is the first server and `b_*` the second; `p95_change` and `throughput_change` are
 fractions, `p95_change_ci` is the 95% bootstrap interval of the P95 change, and `ndcg_delta` is null for N=1, which

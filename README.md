@@ -89,6 +89,10 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
 
 ## When it helps
 
+In a standalone test of patch 0001 on llama.cpp `4663f9c`, stock and patched servers both completed 344/344
+scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/344 and the patch completed
+344/344. [Per-request outcomes, score comparisons and CPU replay](results/prefix-capacity/README.md)
+
 - Prefix sharing needs a unified KV cache (`-kvu`). llama-server uses split KV whenever `-np` is set, and then
   stock itself is about 2.5 times slower at N=32; the patches change nothing there.
 - Documents share the prefix when they start in the same batch as the end of the prefix and the rest of their

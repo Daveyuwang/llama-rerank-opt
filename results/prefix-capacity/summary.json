@@ -1,0 +1,114 @@
+{
+  "normal": {
+    "sessions": {
+      "1": {
+        "both_ok": 172,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 0,
+        "neither_ok": 0,
+        "top1_same": 172,
+        "max_abs_score_delta": 0.12586909532546997,
+        "kv_retry_messages": {
+          "stock": 0,
+          "p0001": 0
+        }
+      },
+      "2": {
+        "both_ok": 172,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 0,
+        "neither_ok": 0,
+        "top1_same": 172,
+        "max_abs_score_delta": 0.12586909532546997,
+        "kv_retry_messages": {
+          "stock": 0,
+          "p0001": 0
+        }
+      }
+    },
+    "repeated_one_sided_arrivals": {
+      "stock_only_ok": [],
+      "p0001_only_ok": []
+    }
+  },
+  "pressure": {
+    "sessions": {
+      "1": {
+        "both_ok": 172,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 0,
+        "neither_ok": 0,
+        "top1_same": 172,
+        "max_abs_score_delta": 0.12586909532546997,
+        "kv_retry_messages": {
+          "stock": 0,
+          "p0001": 0
+        }
+      },
+      "2": {
+        "both_ok": 172,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 0,
+        "neither_ok": 0,
+        "top1_same": 172,
+        "max_abs_score_delta": 0.12586909532546997,
+        "kv_retry_messages": {
+          "stock": 0,
+          "p0001": 0
+        }
+      }
+    },
+    "repeated_one_sided_arrivals": {
+      "stock_only_ok": [],
+      "p0001_only_ok": []
+    }
+  },
+  "tight": {
+    "sessions": {
+      "1": {
+        "both_ok": 138,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 34,
+        "neither_ok": 0,
+        "top1_same": 137,
+        "max_abs_score_delta": 0.08533847332000732,
+        "kv_retry_messages": {
+          "stock": 1161,
+          "p0001": 253
+        }
+      },
+      "2": {
+        "both_ok": 150,
+        "stock_only_ok": 0,
+        "p0001_only_ok": 22,
+        "neither_ok": 0,
+        "top1_same": 149,
+        "max_abs_score_delta": 0.10824912786483765,
+        "kv_retry_messages": {
+          "stock": 1041,
+          "p0001": 296
+        }
+      }
+    },
+    "repeated_one_sided_arrivals": {
+      "stock_only_ok": [],
+      "p0001_only_ok": [
+        3,
+        4,
+        10,
+        11,
+        12,
+        33,
+        34,
+        40,
+        41,
+        63,
+        70,
+        146,
+        147,
+        148,
+        149
+      ]
+    }
+  }
+}

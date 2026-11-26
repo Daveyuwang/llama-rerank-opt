@@ -631,8 +631,9 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 - The configurations where sharing is off (section 2.1) are excluded by checks in the server and are not covered
   by the tests, except the classifier pooling override, which was checked by hand.
 - With a KV cache too small for the slots under overload, stock and the patched server both fail requests with
-  "Context size has been exceeded"; the benchmark client records only counts, so these runs do not show whether a
-  request that stock completes can fail with the patches.
+  "Context size has been exceeded". Those runs recorded aggregate counts. A [paired follow-up on
+  4663f9c](../results/prefix-capacity/README.md) tested the standalone prefix patch against stock. At 1,024 KV
+  tokens, stock completed 288 of 344 requests and the patch completed all 344.
 - 0003 decides from shapes alone whether to search for holes, so every single-sequence prefill ubatch of at least
   256 queries runs a search that finds nothing; long single sequences pay 0.4% to 0.9% in FA kernel time. A hint
   from the graph that the K/V view holds several sequences, as the sparse FA path already receives, and a kernel

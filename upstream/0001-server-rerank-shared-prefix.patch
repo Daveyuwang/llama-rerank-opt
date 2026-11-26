@@ -1,0 +1,536 @@
+diff --git a/tests/test-server-component.cpp b/tests/test-server-component.cpp
+index bb53186..42a1309 100644
+--- a/tests/test-server-component.cpp
++++ b/tests/test-server-component.cpp
+@@ -630,6 +630,86 @@ static void test_rerank_template(testing & t) {
+     }
+ }
+ 
++static void test_rerank_shared_prefix(testing & t) {
++    auto make_task = [](int id, const llama_tokens & toks, bool has_mtmd = false) {
++        server_task task(SERVER_TASK_TYPE_RERANK);
++        task.id     = id;
++        task.tokens = server_tokens(toks, has_mtmd);
++        return task;
++    };
++
++    {
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(10, {1, 2, 3, 4, 5}));
++        tasks.push_back(make_task(11, {1, 2, 3, 9}));
++        tasks.push_back(make_task(12, {1, 2, 3, 7, 8}));
++        t.assert_equal("common prefix len", (int32_t) 3, server_task::set_shared_prefix(tasks));
++        for (const auto & task : tasks) {
++            t.assert_equal("group id",      10,          task.id_prefix_group);
++            t.assert_equal("shared tokens", (int32_t) 3, task.n_tokens_shared);
++        }
++    }
++
++    {
++        // equal prompts keep at least one token per task
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(20, {1, 2, 3, 4}));
++        tasks.push_back(make_task(21, {1, 2, 3, 4}));
++        t.assert_equal("equal prompts cap", (int32_t) 3, server_task::set_shared_prefix(tasks));
++        t.assert_equal("equal group id",    20,          tasks[1].id_prefix_group);
++        t.assert_equal("equal shared",      (int32_t) 3, tasks[1].n_tokens_shared);
++    }
++
++    {
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(30, {1, 2, 3}));
++        t.assert_equal("single task",        (int32_t) 0, server_task::set_shared_prefix(tasks));
++        t.assert_equal("single group unset", -1,          tasks[0].id_prefix_group);
++    }
++
++    {
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(40, {1, 2, 3}));
++        tasks.push_back(make_task(41, {9, 2, 3}));
++        t.assert_equal("no common prefix",     (int32_t) 0, server_task::set_shared_prefix(tasks));
++        t.assert_equal("disjoint group unset", -1,          tasks[0].id_prefix_group);
++    }
++
++    {
++        // empty or single-token tasks must not underflow or share
++        std::vector<server_task> empty_first;
++        empty_first.push_back(make_task(50, {}));
++        empty_first.push_back(make_task(51, {1, 2}));
++        t.assert_equal("empty first", (int32_t) 0, server_task::set_shared_prefix(empty_first));
++
++        std::vector<server_task> empty_second;
++        empty_second.push_back(make_task(52, {1, 2}));
++        empty_second.push_back(make_task(53, {}));
++        t.assert_equal("empty second", (int32_t) 0, server_task::set_shared_prefix(empty_second));
++
++        std::vector<server_task> single_tok;
++        single_tok.push_back(make_task(54, {1, 2}));
++        single_tok.push_back(make_task(55, {1}));
++        t.assert_equal("single token task", (int32_t) 0, server_task::set_shared_prefix(single_tok));
++    }
++
++    {
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(60, {1, 2, 3, 4}, false));
++        tasks.push_back(make_task(61, {1, 2, 3, 5}, true));
++        t.assert_equal("mtmd skipped",     (int32_t) 0, server_task::set_shared_prefix(tasks));
++        t.assert_equal("mtmd group unset", -1,          tasks[0].id_prefix_group);
++    }
++
++    {
++        std::vector<server_task> tasks;
++        tasks.push_back(make_task(-1, {1, 2, 3}));
++        tasks.push_back(make_task(70, {1, 2, 4}));
++        t.assert_equal("invalid id",             (int32_t) 0, server_task::set_shared_prefix(tasks));
++        t.assert_equal("invalid id group unset", -1,          tasks[1].id_prefix_group);
++    }
++}
++
+ //
+ // server_decision_context::format_answer, 2 class scores (minicpm-ocr-jev)
+ //
+@@ -957,6 +1037,7 @@ int main(int argc, char ** argv) {
+     t.test("server_pipe",   test_server_pipe);
+     t.test("decision_escape", test_decision_escape);
+     t.test("rerank_template", test_rerank_template);
++    t.test("rerank_shared_prefix", test_rerank_shared_prefix);
+     t.test("decision_class_scores", test_decision_class_scores);
+     t.test("decision_ocr_jev_validation", test_decision_ocr_jev_validation);
+     t.test("decision_depth",  test_decision_depth);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 89f884e..8b5bede 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -26,6 +26,7 @@
+ 
+ #include <algorithm>
+ #include <cstddef>
++#include <cstdlib>
+ #include <cinttypes>
+ #include <deque>
+ #include <exception>
+@@ -175,6 +176,39 @@ struct server_batch {
+     float  alora_scale       = -1.0f;
+     size_t alora_disabled_id = 0;
+ 
++    // shared prefix ending in this batch: first n_mem tokens are in id_slot's memory, entries [i0, i0 + n) are shared with id_slots_joined
++    struct shared_prefix {
++        int id_group;
++        int32_t id_slot;
++        int32_t n_mem;
++        int32_t i0;
++        int32_t n;
++        std::vector<int32_t> id_slots_joined;
++        bool open = true; // no other request has added entries after it
++    };
++    std::vector<shared_prefix> shared;
++
++    void add_shared_prefix(int id_group, int32_t id_slot, int32_t n_mem, int32_t i0, int32_t n) {
++        GGML_ASSERT(n_mem >= 0 && i0 >= 0 && n > 0 && i0 + n <= size());
++        shared.push_back({ id_group, id_slot, n_mem, i0, n, {}, true });
++    }
++
++    // close prefixes from other groups once a different request adds entries to the batch
++    void close_shared_prefixes(int id_group_cur) {
++        for (auto & s : shared) {
++            s.open = s.open && s.id_group == id_group_cur;
++        }
++    }
++
++    shared_prefix * find_shared_prefix(int id_group) {
++        for (auto & s : shared) {
++            if (s.id_group == id_group && s.open) {
++                return &s;
++            }
++        }
++        return nullptr;
++    }
++
+     void init(llama_context * ctx, int32_t n_tokens_alloc, int32_t n_embd) {
+         this->n_tokens_alloc = n_tokens_alloc;
+         this->n_embd = n_embd;
+@@ -209,6 +243,7 @@ struct server_batch {
+         tokens.clear();
+         embd.clear();
+         view.clear();
++        shared.clear();
+         slot_batched      = nullptr;
+         alora_scale       = -1.0f;
+         alora_disabled_id = 0;
+@@ -228,6 +263,16 @@ struct server_batch {
+             }
+         }
+         tokens.resize(n);
++        size_t n_keep = 0;
++        for (size_t i = 0; i < shared.size(); i++) {
++            if (shared[i].i0 + shared[i].n <= n) {
++                if (n_keep != i) {
++                    shared[n_keep] = std::move(shared[i]);
++                }
++                n_keep++;
++            }
++        }
++        shared.resize(n_keep);
+     }
+ 
+     void set_output(int32_t idx, bool output) {
+@@ -261,6 +306,13 @@ struct server_batch {
+             view.tokens.back().decision_order = t.decision_order;
+             view.tokens.back().decision_group = t.decision_group;
+         }
++        for (const auto & s : shared) {
++            for (int32_t i = std::max(off, s.i0); i < std::min(off + n_tokens, s.i0 + s.n); i++) {
++                for (const int32_t id_slot : s.id_slots_joined) {
++                    view.add_seq(i - off, id_slot);
++                }
++            }
++        }
+     }
+ };
+ 
+@@ -3587,6 +3639,18 @@ private:
+             llama_set_embeddings(ctx_tgt, slot_batched->need_embd());
+         }
+ 
++        // drop slots released after joining a shared prefix
++        for (auto & shared : batch.shared) {
++            auto & ids = shared.id_slots_joined;
++            size_t n_keep = 0;
++            for (size_t i = 0; i < ids.size(); i++) {
++                if (slots[ids[i]].is_processing()) {
++                    ids[n_keep++] = ids[i];
++                }
++            }
++            ids.resize(n_keep);
++        }
++
+         int32_t off_next = 0;
+         int32_t n_batch = llama_n_batch(ctx_tgt);
+         for (int32_t off = 0; off < batch.size(); off = off_next) {
+@@ -4248,6 +4312,24 @@ private:
+                             }
+                         }
+ 
++                        // join a shared prefix ending in this batch when the suffix fits in the same batch
++                        // activated LoRA starts at different positions per prompt, so skip sharing
++                        if (n_past == 0 && slot.task->id_prefix_group >= 0 && slot.alora_invocation_start < 0 &&
++                                batch.size() + slot.task->n_tokens() - slot.task->n_tokens_shared <= n_batch) {
++                            auto * shared = batch.find_shared_prefix(slot.task->id_prefix_group);
++                            if (shared && slots[shared->id_slot].is_processing()) {
++                                slot.prompt_clear();
++                                for (int i = 0; i < slot.task->n_tokens_shared; i++) {
++                                    slot.prompt.tokens.push_back(input_tokens[i]);
++                                }
++                                if (shared->n_mem > 0) {
++                                    slot.mem.seq_cp(shared->id_slot, slot.id, 0, shared->n_mem);
++                                }
++                                n_past = slot.task->n_tokens_shared;
++                                shared->id_slots_joined.push_back(slot.id);
++                            }
++                        }
++
+                         // [TAG_PROMPT_LOGITS]
+                         if (n_past == slot.task->n_tokens() && n_past > 0) {
+                             SLT_WRN(slot, "need to evaluate at least 1 token for each active slot (n_past = %d, task.n_tokens() = %d)\n", n_past, slot.task->n_tokens());
+@@ -4398,6 +4480,11 @@ private:
+ 
+                     const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
+ 
++                    // register the shared prefix if this slot adds its final token in this batch
++                    const bool in_shared = slot.task->id_prefix_group >= 0 && slot.alora_invocation_start < 0 && slot.prompt.n_tokens() < slot.task->n_tokens_shared;
++                    const int32_t n_shared_mem = slot.prompt.n_tokens();
++                    const int32_t i_shared     = batch.size();
++
+                     // add prompt tokens for processing in the current batch
+                     while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
+                         // get next token to process
+@@ -4472,6 +4559,13 @@ private:
+                         }
+                     }
+ 
++                    if (in_shared && slot.prompt.n_tokens() >= slot.task->n_tokens_shared) {
++                        batch.add_shared_prefix(slot.task->id_prefix_group, slot.id, n_shared_mem, i_shared, slot.task->n_tokens_shared - n_shared_mem);
++                    }
++                    if (batch.size() > n_tokens_prev) {
++                        batch.close_shared_prefixes(slot.task->id_prefix_group);
++                    }
++
+                     // the number of tokens added to the batch for the current slot
+                     const auto n_tokens_cur = batch.size() - n_tokens_prev;
+ 
+@@ -5011,6 +5105,30 @@ private:
+         });
+     }
+ 
++    // RANK pooling can still pool rows with mean internally via "<arch>.classifier.pooling_type"
++    bool classifier_pools_mean() const {
++        char arch[64];
++        char val[16];
++        if (llama_model_meta_val_str(model_tgt, "general.architecture", arch, sizeof(arch)) < 0) {
++            return false;
++        }
++        const std::string key = std::string(arch) + ".classifier.pooling_type";
++        for (const auto & o : params_base.kv_overrides) {
++            if (o.key[0] == 0) {
++                break;
++            }
++            if (key == o.key) {
++                return o.tag == LLAMA_KV_OVERRIDE_TYPE_INT && o.val_i64 == LLAMA_POOLING_TYPE_MEAN;
++            }
++        }
++        if (llama_model_meta_val_str(model_tgt, key.c_str(), val, sizeof(val)) < 0) {
++            return false;
++        }
++        char * end = nullptr;
++        const long pooling = std::strtol(val, &end, 10);
++        return end != val && *end == '\0' && pooling == LLAMA_POOLING_TYPE_MEAN;
++    }
++
+     // context size of a single slot, capped by --kv-unified-per-slot and by the training context of the model
+     int n_ctx_slot() const {
+         int res = llama_n_ctx_seq(ctx_tgt);
+@@ -5199,6 +5317,10 @@ server_context_meta server_context::get_meta() const {
+         /* json_ui_settings        */ impl->json_ui_settings,
+         /* slot_n_ctx              */ impl->n_ctx_slot(),
+         /* pooling_type            */ llama_pooling_type(impl->ctx_tgt),
++        // requires causal attention and a unified non-SWA, non-recurrent KV cache without draft or mean classifier pooling
++        /* can_share_prefix        */ llama_get_causal_attn(impl->ctx_tgt) && llama_get_memory(impl->ctx_tgt) != nullptr && impl->params_base.kv_unified &&
++                                      !llama_model_is_recurrent(impl->model_tgt) && !llama_model_is_hybrid(impl->model_tgt) && impl->n_swa == 0 && impl->ctx_dft == nullptr &&
++                                      !impl->classifier_pools_mean(),
+ 
+         /* chat_params             */ impl->chat_params,
+         /* chat_template_caps      */ common_chat_templates_get_caps(impl->chat_params.tmpls.get()),
+@@ -6971,6 +7093,9 @@ std::unique_ptr<server_res_generator> server_routes::handle_rerank_impl(const se
+             task.tokens = std::move(tmp);
+             tasks.push_back(std::move(task));
+         }
++        if (meta->can_share_prefix) {
++            server_task::set_shared_prefix(tasks);
++        }
+         rd.post_tasks(std::move(tasks));
+     }
+ 
+diff --git a/tools/server/server-context.h b/tools/server/server-context.h
+index 2c91d53..2826b48 100644
+--- a/tools/server/server-context.h
++++ b/tools/server/server-context.h
+@@ -32,6 +32,7 @@ struct server_context_meta {
+     json json_ui_settings;
+     int slot_n_ctx;
+     enum llama_pooling_type pooling_type;
++    bool can_share_prefix; // causal attention and unified KV cache: prefix tokens can belong to several sequences
+ 
+     // chat params
+     server_chat_params & chat_params;
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+index 234cd36..5ce931f 100644
+--- a/tools/server/server-task.h
++++ b/tools/server/server-task.h
+@@ -5,6 +5,7 @@
+ 
+ #include <string>
+ #include <unordered_set>
++#include <limits>
+ #include <list>
+ #include <map>
+ 
+@@ -180,6 +181,8 @@ struct server_task {
+     std::vector<server_task> child_tasks;
+     // if set on a parent, the children have their own prompt and only share its first n_tokens_shared tokens
+     int32_t n_tokens_shared = 0;
++    // tasks with the same id_prefix_group (>= 0) share their first n_tokens_shared tokens in the same batch
++    int id_prefix_group = -1;
+ 
+     // used by SERVER_TASK_TYPE_INFERENCE
+     task_params   params;
+@@ -307,6 +310,31 @@ struct server_task {
+         return ids;
+     }
+ 
++    // mark text tasks that share a common prefix so they can evaluate it once in the same batch
++    // every task keeps at least one token of its own
++    static int32_t set_shared_prefix(std::vector<server_task> & tasks) {
++        if (tasks.size() < 2 || tasks[0].id < 0 || tasks[0].tokens.has_mtmd || tasks[0].tokens.size() <= 1) {
++            return 0;
++        }
++        size_t n_shared = tasks[0].tokens.size() - 1;
++        for (size_t i = 1; i < tasks.size(); i++) {
++            if (tasks[i].tokens.has_mtmd || tasks[i].tokens.size() <= 1) {
++                return 0;
++            }
++            n_shared = std::min(n_shared, tasks[0].tokens.get_common_prefix(tasks[i].tokens));
++            n_shared = std::min(n_shared, tasks[i].tokens.size() - 1);
++            if (n_shared == 0) {
++                return 0;
++            }
++        }
++        const int32_t n_shared_i32 = (int32_t) std::min<size_t>(n_shared, std::numeric_limits<int32_t>::max());
++        for (auto & task : tasks) {
++            task.id_prefix_group = tasks[0].id;
++            task.n_tokens_shared = n_shared_i32;
++        }
++        return n_shared_i32;
++    }
++
+     void apply_chat_session(const common_chat_session & session) {
+         if (!session.has_template()) {
+             return;
+diff --git a/tools/server/tests/unit/test_rerank.py b/tools/server/tests/unit/test_rerank.py
+index 53f15af..e1857cc 100644
+--- a/tools/server/tests/unit/test_rerank.py
++++ b/tools/server/tests/unit/test_rerank.py
+@@ -1,3 +1,5 @@
++import math
++import os
+ import pytest
+ from utils import *
+ 
+@@ -169,3 +171,148 @@ def test_rerank_tei_top_n(top_n, expected_len):
+     res = server.make_request("POST", "/rerank", data=data)
+     assert res.status_code == 200
+     assert len(res.body) == expected_len
++
++
++CAUSAL_DOCUMENTS = TEST_DOCUMENTS + [
++    "Gradient descent minimizes a function by taking repeated steps against its gradient.",
++    "The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris.",
++    "A neural network is a model of connected units whose weights are learned from data.",
++    "Bread is a staple food made from a dough of flour and water, usually by baking.",
++]
++
++
++def qwen3_reranker() -> ServerProcess:
++    # a causal reranker: all prompts of a rerank request start with the same template text and query
++    server = ServerProcess()
++    local_model = os.environ.get("QWEN3_RERANKER_LOCAL_MODEL")
++    if local_model:
++        server.model_file = local_model
++        server.model_hf_repo = None
++        server.model_hf_file = None
++    else:
++        server.model_hf_repo = "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF"
++        server.model_hf_file = "qwen3-reranker-0.6b-q8_0.gguf"
++    server.server_reranking = True
++    server.server_metrics = True
++    server.n_ctx = 4096
++    server.n_batch = 1024
++    server.n_ubatch = 64
++    server.n_slots = 8
++    server.kv_unified = True
++    return server
++
++
++def rerank(server: ServerProcess, query: str, documents: list[str]) -> tuple[list[float], int]:
++    res = server.make_request("POST", "/rerank", data={"query": query, "documents": documents})
++    assert res.status_code == 200
++    results = sorted(res.body["results"], key=lambda r: r["index"])
++    assert [r["index"] for r in results] == list(range(len(documents)))
++    return [r["relevance_score"] for r in results], res.body["usage"]["prompt_tokens"]
++
++
++def prompt_tokens_processed(server: ServerProcess, name: str = "prompt_tokens_total") -> float:
++    res = server.make_request("GET", "/metrics")
++    assert res.status_code == 200
++    for line in res.body.splitlines():
++        if line.startswith(f"llamacpp:{name} "):
++            return float(line.split()[1])
++    raise AssertionError(f"/metrics has no llamacpp:{name}")
++
++
++def assert_close_scores(scores: list[float], expected: list[float]):
++    # batching changes the rounding also without prefix sharing, here by up to 0.25 in logit space; a wrong prefix changes more
++    logit = lambda p: math.log(p / (1 - p))
++    assert all(abs(logit(a) - logit(b)) < 0.5 for a, b in zip(scores, expected)), (scores, expected)
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++@pytest.mark.parametrize("n_slots,n_ubatch,kv_unified,documents,shared", [
++    (8, 256, True, CAUSAL_DOCUMENTS, True),
++    (3, 256, True, CAUSAL_DOCUMENTS, True),         # more documents than slots
++    (4, 64, True, [TEST_DOCUMENTS[2]] * 4, True),   # equal prompts: the prefix spans two batches and each task keeps only its last token
++    (8, 64, True, CAUSAL_DOCUMENTS, False),         # the rest of a prompt never fits in the batch that ends the prefix: nothing is shared
++    (8, 256, False, CAUSAL_DOCUMENTS, False),       # one KV stream per slot: nothing is shared
++])
++def test_rerank_shared_prefix(n_slots, n_ubatch, kv_unified, documents, shared):
++    server = qwen3_reranker()
++    server.n_slots = n_slots
++    server.n_ubatch = n_ubatch
++    server.kv_unified = kv_unified
++    server.start()
++    separate = [rerank(server, "Machine learning is", [doc]) for doc in documents]
++    n_before = prompt_tokens_processed(server)
++    scores, n_prompt = rerank(server, "Machine learning is", documents)
++    # the usage counts every prompt in full, but the shared prefix is evaluated once per group of documents
++    assert n_prompt == sum(n for _, n in separate)
++    n_processed = prompt_tokens_processed(server) - n_before
++    assert (n_processed < n_prompt) == shared
++    if shared and len(set(documents)) == 1:
++        # the first task evaluates the whole prompt, here over two batches, and every other task its last token
++        assert n_processed == separate[0][1] + len(documents) - 1
++    assert_close_scores(scores, [s[0] for s, _ in separate])
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_shared_prefix_token_counts():
++    # all prompts fit in one batch, so k documents evaluate the shared prefix once and skip it k - 1 times
++    server = qwen3_reranker()
++    server.n_ubatch = 1024
++    server.start()
++    n_skipped = []
++    for k in (2, 8):
++        documents = CAUSAL_DOCUMENTS[:k]
++        separate = [rerank(server, "Machine learning is", [doc]) for doc in documents]
++        n_before  = prompt_tokens_processed(server)
++        n_cached  = prompt_tokens_processed(server, "prompt_tokens_cached_total")
++        scores, n_prompt = rerank(server, "Machine learning is", documents)
++        n_skipped.append(n_prompt - (prompt_tokens_processed(server) - n_before))
++        # a skipped token is counted as cached
++        assert prompt_tokens_processed(server, "prompt_tokens_cached_total") - n_cached == n_skipped[-1]
++        assert_close_scores(scores, [s[0] for s, _ in separate])
++    # the common prefix of these prompts is the template text before the document line and the query: 66 tokens with Qwen3-Reranker
++    assert n_skipped == [66, 7 * 66]
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_shared_prefix_concurrent():
++    server = qwen3_reranker()
++    server.n_ubatch = 1024
++    server.start()
++    queries = ["Machine learning is", "Which city?", "How is bread made?", "What does a neural network learn?"]
++    sequential = [rerank(server, query, CAUSAL_DOCUMENTS)[0] for query in queries]
++    n_before = prompt_tokens_processed(server)
++    concurrent = parallel_function_calls([(rerank, (server, query, CAUSAL_DOCUMENTS)) for query in queries])
++    n_prompt_total = sum(n_prompt for _, n_prompt in concurrent)
++    assert prompt_tokens_processed(server) - n_before < n_prompt_total
++    for expected, (scores, _) in zip(sequential, concurrent):
++        assert_close_scores(scores, expected)
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++@pytest.mark.parametrize("kv_unified", [False, True])
++def test_rerank_shared_prefix_skips_prompt_cache(kv_unified, tmp_path):
++    server = qwen3_reranker()
++    server.n_slots = 2
++    server.n_ubatch = 512
++    server.cache_ram = 100
++    server.kv_unified = kv_unified
++    server.debug = True
++    server.log_path = str(tmp_path / "server.log")
++    server.start()
++    n_before = prompt_tokens_processed(server)
++    n_prompt_total = 0
++    for i in range(4):
++        _, n_prompt = rerank(server, f"query {i}", CAUSAL_DOCUMENTS[i:i + 4])
++        n_prompt_total += n_prompt
++    n_processed = prompt_tokens_processed(server) - n_before
++    assert (n_processed < n_prompt_total) == kv_unified
++    server.stop()
++
++    with open(server.log_path) as f:
++        log = f.read()
++    assert "__TEST_TAG_CACHE_IDLE_SLOTS_ENABLED__" in log
++    assert "__TEST_TAG_CACHE_IDLE_SLOT__" not in log
