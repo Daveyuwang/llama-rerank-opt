@@ -671,6 +671,8 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 | 4.11 shape-bucketed CUDA Graph (0005) | `scripts/ab_holdout.sh` | `results/cuda-graph/` |
 | 4.12 padding off/on and confirmation | `bash scripts/graph_tail_ab.sh`, `python3 scripts/graph_tail_summary.py` | `results/graph-tail/` |
 | 4.13 concurrent mixed load with padding off/on | `bash scripts/graph_mixed_ab.sh`, `python3 scripts/graph_mixed_summary.py` | `results/graph-mixed-load/` |
+| 4.14 end-to-end tool selection | `bash scripts/tool_agent_ab.sh`, `python3 scripts/tool_agent_summary.py` | [tool-agent traces and summaries](../results/tool-agent/) |
+| Standalone 0001 under KV cache pressure on `4663f9c` | `bash scripts/prefix_capacity_ab.sh`, `python3 scripts/prefix_capacity_summary.py` | [paired requests, server logs and replay instructions](../results/prefix-capacity/) |
 
 `python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-holdout/runs/all.jsonl` recomputes
 the table in 4.1 from the recorded runs without a GPU.

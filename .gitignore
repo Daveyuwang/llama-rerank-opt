@@ -3,3 +3,5 @@
 /models/
 /runs/
 /llama.cpp*/
+__pycache__/
+*.py[cod]

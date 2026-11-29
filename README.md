@@ -216,9 +216,11 @@ kernel A/B the stock build needs the new test cases, so before building it run
 | Path | Content |
 | --- | --- |
 | `patches/` | the five patches, in application order |
+| [upstream/](upstream/) | standalone patch 0001 for llama.cpp `4663f9c` |
 | `scripts/` | apply, build, workload, benchmarks, profiling |
 | `results/` | recorded measurements, described in [results/README.md](results/README.md) |
 | `docs/report.md` | design, method, results and limitations |
+| [docs/tool-agent.md](docs/tool-agent.md) | end-to-end tool selection, planner cache settings and CPU replay |
 | `docs/cuda-graph-plan.md` | Nsight profiling and CUDA Graph milestone plan |
 
 ## License
