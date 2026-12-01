@@ -360,9 +360,10 @@ Change of the FA time (scan, kernel and stream-k fixup) with 0003 and 0004 again
 Multi-sequence ubatches gain from 0003; single causal sequences whose K/V length is at most twice the query count
 gain from 0004. Longer single sequences, which neither patch speeds up, show the cost of 0003's search: +0.4% to
 +0.9%. During development, 24 rotated repetitions with builds that each contained half of 0003 attributed about a
-quarter of this cost to the longer scan and the rest to the call site. `ptxas -v` reports the same registers and
-spills for the kernel as stock (255 registers, 76 bytes of spill stores, 180 bytes of spill loads) and the PTX main
-loop is unchanged, so the call-site share most likely comes from instruction scheduling or code layout.
+quarter of this cost to the longer scan and the rest to the call site; those runs are not archived. `ptxas -v`
+reports the same registers and spills for the kernel as stock (255 registers, 76 bytes of spill stores, 180 bytes of
+spill loads) and the PTX main loop is unchanged, so the call-site share most likely comes from instruction scheduling
+or code layout.
 
 ### 4.9 Whole-model prefill
 
@@ -411,6 +412,11 @@ with matched no-profiler runs.
 The two `all + 0005` rows come from the second pass of a later trace of the five-patch build
 (`results/profile/nsys_llama_p2_buckets.txt`); their wall-clock columns are the held-out P50 and P95 of section 4.11.
 
+The vLLM `nsys` columns leave out attention. In both vLLM traces the steady-state request bursts (253, 281 or 309
+kernels) contain no FlashAttention kernels; `flash_fwd_splitkv_kernel` appears only in the bursts recorded during
+startup. The vLLM GPU-active times and kernel counts are therefore lower bounds. The llama.cpp counts include the FA
+kernels, so the per-request GPU-active columns of the two engines cannot be compared directly.
+
 Three findings stand out:
 
 - **Launch/dispatch bubbles cause both the N=1 P50 gap and the 28 to 33 ms P95 tail.** On variable-length N=1 inputs,
@@ -427,8 +433,11 @@ Three findings stand out:
   46.3 ms. vLLM APC-ON took a median of 52.4 ms on the cold `metatool` requests of the first trace and 38.4 ms (P50)
   in the held-out runs. These are separate runs, and the prompts of the later trace are 64 tokens longer per request,
   so this comparison is indicative only.
-- **FA per-kernel `nsys` breakdown (`results/profile/fa_nsys_breakdown.txt`, `MODE=nsys scripts/ncu_fa.sh`).** Median
-  kernel times in us (after discarding 5 warmup launches) on `test-backend-ops` (`stock` vs `all` = 0003 + 0004):
+- **FA per-kernel `nsys` breakdown (`results/profile/fa_nsys_breakdown.txt`, `MODE=nsys scripts/ncu_fa.sh`).** Kernel
+  times in us on `test-backend-ops` (`stock` vs `all` = 0003 + 0004). `test-backend-ops perf` replays CUDA Graphs and
+  this capture did not trace graph nodes, so only the launches outside graph replay were recorded: one per kernel at
+  `kv=8192` and four at the other shapes, whose medians are shown. The rows show how a launch splits into its three
+  kernels; the rotated A/B of section 4.8 measures the timing differences.
 
 | Shape | Build | `mask_to_KV_max` (us) | `flash_attn_ext_f16` (us) | `stream_k_fixup` (us) | Sum (us) | Fixup launches |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -439,7 +448,9 @@ Three findings stand out:
 | `kv=8192, nb=2048, seqs=1, prefix=0` | stock | 7.78 | 1080.44 | 12.96 | 1101.18 | 1 |
 | `kv=8192, nb=2048, seqs=1, prefix=0` | all | 11.65 | 1091.20 | 12.99 | 1115.84 (+1.3%) | 1 |
 
-  On `kv=8192`, 26% of the +14.7 us overhead comes from the scan (+3.87 us) and 74% from the call site (+10.76 us).
+  In the single recorded `kv=8192` launch, the scan is 3.87 us slower and the main kernel 10.76 us slower than stock
+  (+14.7 us in total). Over the rotated repetitions of section 4.8 the FA time at 8192 x 2048 changed by
+  +0.8% [+0.0, +1.7].
   Hardware-counter metrics via Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) require enabling GPU Performance
   Counters for all users in the Windows NVIDIA Control Panel (`ERR_NVGPUCTRPERM` under WSL2; see section 7).
 
@@ -622,7 +633,8 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   and by up to 0.77 with the patches, with nearly the same distribution (P95 0.25 and 0.23). The largest change, on
   `apibank_query_64/apibank_tool_14`, is a candidate that stock itself moves by 0.955 without flash attention and by
   0.545 on the CPU. With one slot (no sharing) 0002's scores are bit-identical to requests of one document.
-- **CUDA Graph bucketing (0005).** All 12 `test_rerank.py` server tests pass on `0001` to `0005`. In the held-out
+- **CUDA Graph bucketing (0005).** All 12 `test_rerank.py` server tests pass on `0001` to `0005`
+  (`results/tests/server-tests-graph.txt`). In the held-out
   A/B (`results/cuda-graph/`), `all` and `graph` both evaluate exactly 550,964 prompt tokens per session, confirming
   that dummy pad tokens are cleared after each decode and excluded from prompt metrics. `top-1` agreement against
   `stock` is 100% at N=1, N=8, and N=32 (`dNDCG@10 = +0.0002` at N=32; N=1 `max|ds| = 0.0041`, `metatool` `0.0000`).
@@ -659,10 +671,11 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 - 0005 eliminates the CUDA launch and WDDM dispatch bubble on bucketed rerank shapes, cutting 0.6B N=1 P95 by 61.0%
   to 11.3 ms and N=8 `metatool` P95 by 50.9% to 17.0 ms (both below the P95 of vLLM APC-ON's runs from earlier
   sessions, section 4.11). On N=32 `apibank`, the remaining gap against default vLLM (122.5 vs 41.4 ms, also across
-  sessions) comes from vLLM's cross-request prefix cache across
-  repeated rounds (on cold unseen N=32 `apibank` requests `all` is faster than vLLM; section 4.10) and from requests
-  that spill past one `-ub 2048` ubatch. Cross-request prefix caching and operator fusion to cut per-request GPU
-  active time (~4.9 ms vs vLLM ~2.4 ms at N=1) are the next steps.
+  sessions) comes from the benchmark resending each request unchanged in later rounds, where vLLM's prefix cache
+  reuses the whole prompt. On cold unseen N=32 `apibank` requests `all` is faster than vLLM (section 4.10). Requests
+  that spill past one `-ub 2048` ubatch also evaluate the prefix again (second point of this section). Matching vLLM
+  on exact repeats would require keeping each request's whole-prompt KV across requests, which llama.cpp's server
+  does not do for rerank tasks.
 - Hardware-counter profiling of the FA kernels with Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) is blocked in
   this WSL2 environment by `ERR_NVGPUCTRPERM` until "Allow access to the GPU performance counter to all users" is
   enabled in the Windows NVIDIA Control Panel and WSL2 is restarted. `MODE=nsys` supplies the per-kernel timing

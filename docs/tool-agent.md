@@ -32,6 +32,12 @@ faster than five-patch selection. Its four slowest calls were all correct execut
 lookup. Each generated 72 tokens with the full menu and 22 with either shortlist. On the 56 attempts that both
 direct and five-patch selection answered correctly, P95 was 558.9 versus 308.1 ms. [Cache-on requests](../results/tool-agent/cache-on.tar.gz)
 
+The shortlists' 221 of 401 cached tokens average two different rounds. In the first measured round of each session,
+every instruction is new to that planner, and both shortlists reused 67.8 tokens per request on average (16.9%).
+The second round repeats the same instructions, and the planner's prompt cache restored 93.3% of the prompt tokens.
+The full menu reused 99.2% in both rounds. On the first round alone, P50 was 296.0 ms for five-patch selection and
+183.7 ms for the full menu.
+
 All three policies offered the intended tool on every attempt. For the loudest clip in Ridge, both shortlists led
 the planner to select `project_loudest` and return `Summit notes`. The full menu led it to call `camera_loudest`
 with `Ridge` as a camera. All three missed the highest-rated shot in Harbor, treating the project name as a camera.

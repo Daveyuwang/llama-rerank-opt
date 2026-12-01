@@ -26,7 +26,7 @@ A/B, `stock` carries the test part of 0003. The kernel and prefill results were 
 | [graph-tail/](graph-tail/) | Six three-way development sessions and four holdout sessions. Each archive includes raw requests, server logs, summaries and launch settings. Each JSON report includes per-session APIBank N=8 tails and query-bootstrap comparisons. | 4.12 |
 | [graph-mixed-load/](graph-mixed-load/) | Concurrent 8- and 32-document requests with four patches, five patches with padding off, and five with padding on. The archive contains scheduled arrivals, dispatch and completion times, response errors, server logs and launch settings. | 4.13 |
 | [tool-agent/](tool-agent/) | Direct tool calling, stock reranking and five-patch reranking on the same 16 tasks. Each cache setting has a summary and an archive with per-attempt calls and answers, GPU memory samples, server logs and settings. | [Agent results](../docs/tool-agent.md#results-on-the-rtx-5080) |
-| `tests/` | summary lines of the FA tests and the server tests; `score-batching.txt` has the score changes that batching causes in stock and with the patches | 6 |
+| `tests/` | summary lines of the FA tests and the server tests (`server-tests-graph.txt` is the five-patch build); `score-batching.txt` has the score changes that batching causes in stock and with the patches | 6 |
 | [prefix-capacity/](prefix-capacity/README.md) | Stock and standalone patch 0001 at three shared KV sizes, with a matched outcome for each scheduled request | [Per-request results and replay](prefix-capacity/README.md) |
 
 In the A/B summaries, `a_*` is the first server and `b_*` the second; `p95_change` and `throughput_change` are
