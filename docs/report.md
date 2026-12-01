@@ -494,7 +494,7 @@ requests with zero over 100 ms. The four session P95s were 33.1, 32.6, 32.5 and 
 30.8 and 30.7 ms for C. Single-document P95 fell 69.2%. Both results met the preselected thresholds of at most a
 10% APIBank P95 increase at the upper confidence bound and at least a 30% single-document P95 reduction.
 The slower APIBank tail in section 4.11 did not recur, so its cause remains unresolved.
-[Milestone criteria](cuda-graph-tail-milestone.md) · [Held-out comparisons](../results/graph-tail/holdout.json)
+[Held-out comparisons](../results/graph-tail/holdout.json)
 
 | Candidates | Holdout queries | Four patches P50 / P95 (ms) | Five patches P50 / P95 (ms) | Four patches (candidates/s) | Five patches (candidates/s) |
 | ---: | --- | ---: | ---: | ---: | ---: |

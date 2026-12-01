@@ -23,7 +23,8 @@ ubatch that holds many short prompts.
 | `0005-cuda-graph-rerank-buckets` | Keys `ggml-cuda`'s CUDA Graph cache by topology/shape/pointer hash with bounded LRU eviction (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) and pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, enabling steady-state CUDA Graph replay on variable-length prompts. Applies after 0001. |
 
 The patches apply to llama.cpp [b94959a](https://github.com/ggml-org/llama.cpp/commit/b94959a64d011915d77a5381c7d4846dcda99530).
-They are not part of upstream llama.cpp. [docs/report.md](docs/report.md) explains the design and all measurements.
+They are not part of upstream llama.cpp; patch `0001` is proposed in [ggml-org/llama.cpp#33324](https://github.com/ggml-org/llama.cpp/issues/33324).
+[docs/report.md](docs/report.md) explains the design and all measurements.
 
 ## Results
 
@@ -104,7 +105,7 @@ scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/
   not share.
 - 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries; everything else runs
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
-- Measured on one GPU (RTX 5080) under WSL2.
+- Measured on one GPU (RTX 5080) under WSL2; Qwen3-Reranker-4B was measured with patches `0001` to `0004` (without `0005`).
 
 ## Replay the tool-agent results on CPU
 
@@ -193,7 +194,7 @@ python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-hol
 
 ## Reproducing the other measurements
 
-The server scripts need `MODEL` and take servers as `NAME=PATH`, the first one being the reference.
+`ab_holdout.sh`, `openloop.sh`, and `mixed_load.sh` need `MODEL` and take servers as `NAME=PATH`, with the first server as the reference. The remaining scripts read server binaries from environment variables or positional arguments; see each script header or the linked reproduction guide.
 
 | Script | Measures | Recorded output |
 | --- | --- | --- |
@@ -204,6 +205,10 @@ The server scripts need `MODEL` and take servers as `NAME=PATH`, the first one b
 | `scripts/prefill_bench.sh` | single-sequence prefill with llama-bench, rotated build order | `results/prefill/` |
 | `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py` | Nsight Systems 0.6B timeline attribution for llama.cpp and vLLM | `results/profile/` |
 | `scripts/ncu_fa.sh` | FA per-kernel breakdown (`MODE=nsys`) and Nsight Compute counters (`MODE=ncu`) | `results/profile/` |
+| `scripts/graph_tail_ab.sh`, `scripts/graph_tail_summary.py` | `0005` padding off/on isolation on dev and holdout | `results/graph-tail/` |
+| `scripts/graph_mixed_ab.sh`, `scripts/graph_mixed_summary.py` | `0005` padding off/on under concurrent N=8 and N=32 load | `results/graph-mixed-load/` |
+| `scripts/tool_agent_ab.sh`, `scripts/tool_agent_summary.py` | end-to-end tool selection with Qwen3-8B planner and 0.6B reranker ([reproduce](docs/tool-agent.md#reproduce)) | `results/tool-agent/` |
+| `scripts/prefix_capacity_ab.sh`, `scripts/prefix_capacity_summary.py` | standalone `0001` under KV cache pressure on `4663f9c` ([reproduce](results/prefix-capacity/README.md#repeat-on-a-gpu)) | `results/prefix-capacity/` |
 
 The FA correctness tests run with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
 kernel A/B the stock build needs the new test cases, so before building it run
@@ -221,7 +226,6 @@ kernel A/B the stock build needs the new test cases, so before building it run
 | `results/` | recorded measurements, described in [results/README.md](results/README.md) |
 | `docs/report.md` | design, method, results and limitations |
 | [docs/tool-agent.md](docs/tool-agent.md) | end-to-end tool selection, planner cache settings and CPU replay |
-| `docs/cuda-graph-plan.md` | Nsight profiling and CUDA Graph milestone plan |
 
 ## License
 
