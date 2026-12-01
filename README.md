@@ -51,11 +51,15 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
 - At N=8: throughput +57.7%, P95 -38.5%, mostly from the server patches (+48.4% alone).
 - At N=1 nothing is shared. With `0001` to `0004`, 1,600 single-document requests per build showed 1.3% lower
   throughput and 3.8% lower P95 than stock. Adding `0005` (shape-bucketed CUDA Graph replay) cuts N=1 P50 from 11.4
-  to 8.5 ms, cuts N=1 P95 by 61.0% (29.0 to 11.3 ms, ahead of vLLM APC-ON's 14.9 ms), and lifts N=1 throughput by
-  +52.6% (`metatool` +66.2%, P50 7.1 ms / P95 10.2 ms); on N=8 `metatool`, P95 drops 50.9% to 17.0 ms and throughput
-  rises +42.9%, beating vLLM APC-ON (17.2 / 24.7 ms). On N=32, `0005` adds another +6.9% throughput (`metatool`
-  +12.5%, P50 29.0 ms vs vLLM 38.4 ms) with 100% top-1 agreement and +14 MiB VRAM for 6 cached buckets
+  to 8.5 ms, cuts N=1 P95 by 61.0% (29.0 to 11.3 ms) and lifts N=1 throughput by +52.6% (`metatool` +66.2%, P50
+  7.1 ms / P95 10.2 ms); on N=8 `metatool`, P95 drops 50.9% to 17.0 ms and throughput rises +42.9%. On N=32, `0005`
+  adds another +6.9% throughput (`metatool` +12.5%) with 100% top-1 agreement and +14 MiB VRAM for 6 cached buckets
   (`docs/report.md`, sections 4.10 and 4.11).
+- vLLM was not rerun in the `0005` sessions, so comparing `0005` with vLLM crosses sessions: the four-patch build
+  measured an N=32 P50 of 79.5 ms in the sessions of the main table and 117.7 ms in the `0005` sessions. Against the
+  earlier vLLM runs, the five-patch build has the lower N=1 P95 (11.3 against 14.9 ms) while vLLM keeps the lower N=1
+  median (6.0 against 8.5 ms); on N=8 `metatool` it has the lower P50 and P95 (12.4 / 17.0 against 17.2 / 24.7 ms);
+  on N=32 `metatool` it has the lower P50 (29.0 against 38.4 ms) and the higher P95 (146.3 against 49.1 ms).
 - In four fresh 0.6B holdout sessions, enabling `0005` reduced single-document P95 from 33.7 to 10.4 ms. For APIBank
   at N=8, P95 fell from 32.6 to 30.7 ms while median latency rose from 28.0 to 29.6 ms. The default keeps padding
   enabled on this configuration. [Padding comparison](docs/report.md#412-isolating-the-effect-of-rerank-padding)

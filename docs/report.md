@@ -408,6 +408,9 @@ with matched no-profiler runs.
 | vLLM APC-OFF + `--enforce-eager`, fixed 189 tok | 11.08 | 13.28 (27.1 max) | | | | eager | 0% |
 | vLLM APC-ON + PIECEWISE Graph, fixed 189 tok | 5.60 | 5.64 | 1.89 | 0.81 | 3.51 | 281 | 100% |
 
+The two `all + 0005` rows come from the second pass of a later trace of the five-patch build
+(`results/profile/nsys_llama_p2_buckets.txt`); their wall-clock columns are the held-out P50 and P95 of section 4.11.
+
 Three findings stand out:
 
 - **Launch/dispatch bubbles cause both the N=1 P50 gap and the 28 to 33 ms P95 tail.** On variable-length N=1 inputs,
@@ -418,8 +421,12 @@ Three findings stand out:
   documents), `all` (122.4 ms no-prof, 127.8 ms `nsys`) is faster than vLLM APC-OFF (144.5 ms) and vLLM APC-ON cold
   (143.4 ms `nsys`). Repeating the exact same `apibank` request triggers vLLM cross-request full-prompt APC, dropping
   vLLM from 143.4 ms to 43.0 ms (`results/profile/nsys_vllm_apc_on_graph.client.jsonl`), which matches the 41.4 ms
-  recorded in the 5-round held-out run. On cold `N=32 / metatool`, `all + 0005` reaches 27.8 to 29.2 ms (`nsys`, 736
-  kernels, 2 graph launches), ahead of vLLM APC-ON (38.4 ms held-out, 52.4 ms cold).
+  recorded in the 5-round held-out run. A later trace of the five-patch build
+  (`results/profile/nsys_llama_p2_buckets.txt`) served N=32 `metatool` requests in 27.8 to 29.2 ms once their buckets
+  were captured (736 kernels, 2 graph launches); the first two requests, before and during capture, took 36.6 and
+  46.3 ms. vLLM APC-ON took a median of 52.4 ms on the cold `metatool` requests of the first trace and 38.4 ms (P50)
+  in the held-out runs. These are separate runs, and the prompts of the later trace are 64 tokens longer per request,
+  so this comparison is indicative only.
 - **FA per-kernel `nsys` breakdown (`results/profile/fa_nsys_breakdown.txt`, `MODE=nsys scripts/ncu_fa.sh`).** Median
   kernel times in us (after discarding 5 warmup launches) on `test-backend-ops` (`stock` vs `all` = 0003 + 0004):
 
@@ -439,10 +446,11 @@ Three findings stand out:
 ### 4.11 Shape-bucketed CUDA Graph replay (0005)
 
 Frozen held-out A/B comparing `all` (0001 to 0004) against `graph` (0001 to 0005) in the same rotated sessions
-(2 sessions of 5 rounds, profiler off, `results/cuda-graph/ab-all-graph.json`), plus cross-checks against the recorded
-`stock` and `vLLM` (APC ON) held-out runs (`results/cuda-graph/cross-compare.txt`):
+(2 sessions of 5 rounds, profiler off, `results/cuda-graph/ab-all-graph.json`), plus cross-checks against the
+`stock` and `vLLM` (APC ON) held-out runs recorded in the earlier sessions of sections 4.1 and 4.3
+(`results/cuda-graph/cross-compare.txt`):
 
-| N | Scope | `all` P50 / P95 (ms) | `graph` P50 / P95 (ms) | `all -> graph` P95 (95% CI) | `all -> graph` Thru | `vLLM` (APC ON) P50 / P95 |
+| N | Scope | `all` P50 / P95 (ms) | `graph` P50 / P95 (ms) | `all -> graph` P95 (95% CI) | `all -> graph` Thru | `vLLM` (APC ON, earlier sessions) P50 / P95 |
 | --- | --- | ---: | ---: | --- | ---: | ---: |
 | 1 | all | 11.4 / 29.0 | **8.5 / 11.3** | -61.0% (-64.6%, -36.5%) | **+52.6%** | 6.0 / 14.9 |
 | 1 | metatool | 10.2 / 19.2 | **7.1 / 10.2** | -46.8% (-73.4%, -37.3%) | **+66.2%** | 6.4 / 14.9 |
@@ -454,10 +462,14 @@ Frozen held-out A/B comparing `all` (0001 to 0004) against `graph` (0001 to 0005
 | 32 | metatool | 31.8 / 164.6 | **29.0 / 146.3** | -11.2% (-40.1%, +17.1%) | +12.5% | 38.4 / 49.1 |
 | 32 | apibank | 124.1 / 272.1 | **122.5 / 226.1** | -16.9% (-26.6%, +2.6%) | +4.9% | 41.4 / 50.2 |
 
-- **N=1 matches or beats vLLM on tail latency.** `graph` cuts N=1 P95 by 61.0% against `all` (62.0% against `stock`),
-  putting llama.cpp's N=1 P95 (11.3 ms overall; 10.2 ms `metatool`, 12.0 ms `apibank`) below vLLM with APC enabled
-  (14.9 ms; 95% CI excludes zero). On `N=1 / metatool`, `graph` exceeds vLLM APC-ON throughput by 7.3%; on `N=8 /
-  metatool`, `graph` outperforms vLLM APC-ON on P50 (12.4 vs 17.2 ms), P95 (17.0 vs 24.7 ms), and throughput (+29.5%).
+- **The comparison with vLLM crosses sessions.** vLLM was not rerun here; its column repeats the runs of section 4.3.
+  Between those sessions and these, the four-patch build's N=32 P50 moved from 79.5 to 117.7 ms, and the query
+  bootstrap does not cover that variation, so the differences below are indicative only. `graph` cuts N=1 P95 by 61.0%
+  against `all` (62.0% against the recorded `stock`), to 11.3 ms (10.2 ms `metatool`, 12.0 ms `apibank`), below
+  vLLM's 14.9 ms, while vLLM keeps the lower N=1 median (6.0 against 8.5 ms). On `N=1 / metatool`, `graph` throughput
+  is 7.3% above vLLM's. On `N=8 / metatool`, `graph` has the lower P50 (12.4 vs 17.2 ms) and P95 (17.0 vs 24.7 ms) and
+  29.5% higher throughput; on `N=32 / metatool` it has the lower P50 (29.0 vs 38.4 ms) and the higher P95 (146.3 vs
+  49.1 ms).
 - **Prompt tokens, top-1 agreement and VRAM.** Both `all` and `graph` evaluate exactly 550,964 prompt tokens per
   session; all 12 `test_rerank.py` server tests pass; `top-1` agreement against `stock` is 100% at N=1, N=8, and N=32
   (`dNDCG@10 = +0.0002` at N=32; N=1 `max|ds| = 0.0041`, `metatool` `0.0000`). Capturing 6 distinct buckets adds +14 MiB
@@ -645,8 +657,9 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 - The 0004 rule (`n_kv <= 2 * n_q`) comes from three context lengths on one GPU. Stream-k is unbalanced on other
   architectures too; dividing it by visible work would replace the rule.
 - 0005 eliminates the CUDA launch and WDDM dispatch bubble on bucketed rerank shapes, cutting 0.6B N=1 P95 by 61.0%
-  to 11.3 ms and N=8 `metatool` P95 by 50.9% to 17.0 ms (both below vLLM APC-ON on tail latency). On N=32 `apibank`,
-  the remaining gap against default vLLM (122.5 vs 41.4 ms) comes from vLLM's cross-request prefix cache across
+  to 11.3 ms and N=8 `metatool` P95 by 50.9% to 17.0 ms (both below the P95 of vLLM APC-ON's runs from earlier
+  sessions, section 4.11). On N=32 `apibank`, the remaining gap against default vLLM (122.5 vs 41.4 ms, also across
+  sessions) comes from vLLM's cross-request prefix cache across
   repeated rounds (on cold unseen N=32 `apibank` requests `all` is faster than vLLM; section 4.10) and from requests
   that spill past one `-ub 2048` ubatch. Cross-request prefix caching and operator fusion to cut per-request GPU
   active time (~4.9 ms vs vLLM ~2.4 ms at N=1) are the next steps.
