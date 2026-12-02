@@ -3,12 +3,15 @@
 # round, 3 repetitions per round, at the given ubatch size. Prints per prompt length the change against the first
 # build: median over rounds [min, max].
 # usage: MODEL=model.gguf UB=2048 scripts/prefill_bench.sh OUT.jsonl NAME=LLAMA_BENCH_BIN NAME=LLAMA_BENCH_BIN ...
+# PROMPTS lists the prompt lengths (default 512,...,32768). NGL (default 99) is the number of layers on the GPU.
+# macOS: scripts/build.sh builds Metal (BACKEND=metal); server.sh says why NGL=0 on it is not a clean CPU arm.
 set -euo pipefail
 log=${1:?usage: prefill_bench.sh OUT.jsonl NAME=LLAMA_BENCH_BIN NAME=LLAMA_BENCH_BIN ...}
 shift
 [ $# -ge 2 ] || { echo "need at least two builds" >&2; exit 1; }
 model=${MODEL:?set MODEL to a GGUF file}
 ub=${UB:-2048}
+ngl=${NGL:-99}
 prompts=${PROMPTS:-512,1024,2048,4096,8192,16384,32768}
 names=() bins=()
 for spec in "$@"; do names+=("${spec%%=*}"); bins+=("${spec#*=}"); done
@@ -16,7 +19,7 @@ for spec in "$@"; do names+=("${spec%%=*}"); bins+=("${spec#*=}"); done
 for ((round = 0; round < ${ROUNDS:-8}; round++)); do
     for ((i = 0; i < ${#names[@]}; i++)); do
         k=$(((round + i) % ${#names[@]}))
-        "${bins[$k]}" -m "$model" -ngl 99 -fa 1 -ub "$ub" -b "$ub" -p "$prompts" -n 0 -r 3 -o jsonl 2> /dev/null |
+        "${bins[$k]}" -m "$model" -ngl "$ngl" -fa 1 -ub "$ub" -b "$ub" -p "$prompts" -n 0 -r 3 -o jsonl 2> /dev/null |
             python3 -I -c 'import json, sys
 for line in sys.stdin:
     if line.strip():

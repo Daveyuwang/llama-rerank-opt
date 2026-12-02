@@ -4,6 +4,8 @@
 # "build repetition n_kv n_q n_seq n_prefix us_per_run"; the summary gives, per case and build, the change against
 # the first build in the same repetition: median, bootstrap 95% CI of the median, and how often it was slower.
 # usage: scripts/fa_kernel_ab.sh OUT.log NAME=TEST_BACKEND_OPS_BIN NAME=TEST_BACKEND_OPS_BIN ...   (REPS, default 6)
+# DEVICE (default CUDA0) is the test-backend-ops backend; on a Mac use MTL0 for Metal, from a scripts/build.sh build
+# (BACKEND=metal there by default).
 # The cases (n_seq_diag) come from the test part of patch 0003; for a stock-kernel build apply only that part:
 #   git -C llama.cpp apply --include='tests/*' patches/0003-cuda-fa-skip-masked-kv.patch
 set -uo pipefail
@@ -24,7 +26,7 @@ for ((rep = 0; rep < reps; rep++)); do
     for re in "${cases[@]}"; do
         for ((i = 0; i < ${#names[@]}; i++)); do
             k=$(((i + rep) % ${#names[@]}))
-            out=$("${bins[$k]}" perf -o FLASH_ATTN_EXT -b CUDA0 -p "$re" 2>&1 || true)
+            out=$("${bins[$k]}" perf -o FLASH_ATTN_EXT -b "${DEVICE:-CUDA0}" -p "$re" 2>&1 || true)
             rows=$(sed -nE 's/.*kv=([0-9]+),nb=([0-9]+),.*n_seq_diag=([0-9]+),n_prefix_diag=([0-9]+)\):[^0-9]*[0-9]+ runs - +([0-9.]+) us\/run.*/\1 \2 \3 \4 \5/p' <<< "$out")
             if [ -z "$rows" ]; then
                 echo "no result from ${names[$k]} for $re:" >&2

@@ -7,15 +7,21 @@ run: send every case at every size once per round, in a shuffled order, one requ
     line per request with the latency, the scores and nDCG@10. The two partitions take alternate cases of each
     domain (dev: even, holdout: odd). With --qwen3-template the client applies the Qwen3-Reranker prompt template,
     which llama-server takes from the GGUF file, for servers that score the query and document texts joined as
-    they are (vLLM).
+    they are (vLLM). With --seconds S the client keeps sending for S seconds in place of --rounds: each pass through
+    the shuffled schedule is a new round, and the request in flight when the time is up still completes. With
+    --each-candidate every candidate of a case is a request of its own at N=1 (id CASE#INDEX), in place of the one
+    candidate of the case's N=1 order, so that a round sends 32 prompts of different lengths per case.
 
 usage: python3 -I rerank_bench.py prepare --out data/cases.jsonl
        python3 -I rerank_bench.py run --cases data/cases.jsonl --partition holdout --rounds 5 --port 8090 \
            --out run.jsonl
+       python3 -I rerank_bench.py run --cases data/cases.jsonl --partition holdout --sizes 32 --seconds 25 \
+           --out load.jsonl
 """
 import argparse
 import hashlib
 import http.client
+import itertools
 import json
 import math
 import random
@@ -131,8 +137,8 @@ def request_scores(conn, query, docs, template):
     return scores
 
 
-def evaluate(conn, case, n, template):
-    docs = [case["candidates"][i] for i in case["orders"][str(n)]]
+def evaluate(conn, case, n, template, index=None):
+    docs = [case["candidates"][i] for i in (case["orders"][str(n)] if index is None else [index])]
     start = time.perf_counter()
     scores = request_scores(conn, case["query"], [doc["text"] for doc in docs], template)
     ms = (time.perf_counter() - start) * 1000
@@ -142,33 +148,47 @@ def evaluate(conn, case, n, template):
     def dcg(values):
         return sum((2 ** grade - 1) / math.log2(i + 2) for i, grade in enumerate(values[:10]))
     ideal = dcg(sorted(grades, reverse=True))
-    return dict(id=case["id"], n=n, ms=ms, scores=by_id,
+    return dict(id=case["id"] if index is None else f"{case['id']}#{index}", n=n, ms=ms, scores=by_id,
                 ndcg=dcg(grades) / ideal if ideal and n > 1 else None)
 
 
-def run(args):
-    workload_bytes = args.cases.read_bytes()
+def read_cases(path, partition="all"):
+    """The cases of a partition, and the sha256 of the workload file with LF line endings, as prepare writes it."""
+    workload_bytes = Path(path).read_bytes()
     cases = [json.loads(line) for line in workload_bytes.decode("utf-8-sig").splitlines() if line.strip()]
-    if args.partition != "all":
+    if partition != "all":
         groups = defaultdict(list)
         for case in cases:
             groups[case["domain"]].append(case)
-        parity = 0 if args.partition == "dev" else 1
+        parity = 0 if partition == "dev" else 1
         cases = [case for group in groups.values() for case in group[parity::2]]
+    return cases, hashlib.sha256(workload_bytes.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def run(args):
+    cases, digest = read_cases(args.cases, args.partition)
     if not cases or args.rounds < 1:
         raise ValueError("Need at least one case and one round")
+    if args.seconds is not None and args.seconds <= 0:
+        raise ValueError("--seconds must be positive")
     conn = http.client.HTTPConnection(args.host, args.port, timeout=120)
     try:
         latency = defaultdict(list)
         quality = defaultdict(list)
-        # the hash of the file with LF line endings, as prepare writes it
-        digest = hashlib.sha256(workload_bytes.replace(b"\r\n", b"\n")).hexdigest()
         with args.out.open("x", encoding="utf-8") as output:
-            for repeat in range(args.rounds):
-                schedule = [(case, n) for case in cases for n in args.sizes]
+            deadline = None if args.seconds is None else time.perf_counter() + args.seconds
+            def time_is_up():
+                return deadline is not None and time.perf_counter() >= deadline
+            for repeat in range(args.rounds) if deadline is None else itertools.count():
+                if time_is_up():
+                    break
+                schedule = [(case, n, index) for case in cases for n in args.sizes
+                            for index in (range(len(case["candidates"])) if args.each_candidate and n == 1 else [None])]
                 random.Random(48 + repeat).shuffle(schedule)
-                for case, n in schedule:
-                    row = evaluate(conn, case, n, args.qwen3_template)
+                for case, n, index in schedule:
+                    if time_is_up():
+                        break
+                    row = evaluate(conn, case, n, args.qwen3_template, index)
                     row.update(repeat=repeat, workload_sha256=digest)
                     print(json.dumps(row, separators=(",", ":")), file=output, flush=True)
                     latency[n].append(row["ms"])
@@ -195,8 +215,11 @@ if __name__ == "__main__":
     bench.add_argument("--port", type=int, default=8090)
     bench.add_argument("--host", default="127.0.0.1")
     bench.add_argument("--rounds", type=int, default=3)
+    bench.add_argument("--seconds", type=float,
+                       help="in place of --rounds: start new rounds until this many seconds have passed")
     bench.add_argument("--partition", choices=("all", "dev", "holdout"), default="all")
     bench.add_argument("--sizes", nargs="+", type=int, choices=(1, 8, 32), default=[1, 8, 32])
+    bench.add_argument("--each-candidate", action="store_true", help="every candidate as its own N=1 request")
     bench.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "prepare":

@@ -1,0 +1,30 @@
+== split5: wrapper sha256 a60b0093f273d94ba0b3990e55f614b47e3b4cfed8f4eb101145f5585f011ef5
+#!/bin/sh
+LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib exec ~/rerank-edge/split-bin/split5 "$@"
+runs ac452e4ec4dac38ac9541ba1b87b50a9c4089d6fac2bf4f06628c8e742b3f194  ~/rerank-edge/split-bin/split5
+version: 1.0.0-dev (build 4, commit 887b09a)
+built with GNU 14.4.0 for Linux x86_64
+== split6: wrapper sha256 766ab727bf39ebb94b18abc5168e62294596600c71c505b362e943d000b64908
+#!/bin/sh
+LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib exec ~/rerank-edge/split-bin/split6 "$@"
+runs 810d15217e28cab7be8e9e79ee3f98f46833dad73aeb4584522cf2e044a05c1f  ~/rerank-edge/split-bin/split6
+version: 1.0.0-dev (build 5, commit b3a8315)
+built with GNU 14.4.0 for Linux x86_64
+== split7: wrapper sha256 37d72a026429f68a375e9e3cc2a545fd5c26b26e54dd9c6e19914ca557fcc4f6
+#!/bin/sh
+LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib exec ~/rerank-edge/split-bin/split7 "$@"
+runs d02b3190790826e32c5deb98f6d10b32358727179c4239b3ff1c6df31c1a05bc  ~/rerank-edge/split-bin/split7
+version: 1.0.0-dev (build 6, commit f2fae84)
+built with GNU 14.4.0 for Linux x86_64
+== cpu-split7: wrapper sha256 b2c93536b8349bf1579c292799a2bd1add0bb84c5b131da8a6191bf3e28e38f1
+#!/bin/sh
+LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib exec ~/rerank-edge/split-bin/cpu-split7 "$@"
+runs d7eaf07edbd5f8afa4313c8571752cfbd75c443144362ba46634ab805c990bae  ~/rerank-edge/split-bin/cpu-split7
+version: 1.0.0-dev (build 6, commit f2fae84)
+built with GNU 14.4.0 for Linux x86_64
+== graph7-nopad: wrapper sha256 29fc65de223efb5333f5f9caec3d20f1ad07ff9d64d98eedc701801d810bc5af
+#!/bin/sh
+LLAMA_RERANK_GRAPH_BUCKETS=0 exec ~/rerank-edge/bin/graph7 "$@"
+runs 48974f3a52de71ba8eaba278c4c89357d5c6520df1d61f5e65f6bce29659b02b  ~/rerank-edge/bin/graph7
+version: 1.0.0-dev (build 6, commit d4b40e7)
+built with GNU 14.4.0 for Linux x86_64

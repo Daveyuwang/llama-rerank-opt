@@ -1,0 +1,42 @@
+ref  = ~/rerank-edge/runs/matrix-pooled/c2/stock.jsonl
+cand = ~/rerank-edge/runs/matrix-pooled/c6/stock.jsonl
+  N scope    queries rounds  top1 flips decis. max|ds| p95|ds| max|dlg| p95|dlg|    dNDCG            95% CI tau_b ref max|ds| ref max|dlg| ref unstable
+  1 all           20  20/20  1.00     0      0  0.9948  0.5081   11.994   11.942        -                 -     -      0.0000        0.000            0
+  1 metatool      10  20/20  1.00     0      0  0.5081  0.5081   11.942   11.942        -                 -     -      0.0000        0.000            0
+  1 apibank       10  20/20  1.00     0      0  0.9948  0.9948   11.994   11.994        -                 -     -      0.0000        0.000            0
+  8 all           20  20/20  0.30    14     14  0.9943  0.8507   13.847   10.405  -0.2153 [-0.3481,-0.0898] 0.257      0.0596        0.274            0
+      flip apibank_query_21: apibank_tool_7 -> apibank_tool_5, reference margin 3.234 logit, decisive
+      flip apibank_query_28: apibank_tool_71 -> apibank_tool_53, reference margin 7.156 logit, decisive
+      flip apibank_query_40: apibank_tool_32 -> apibank_tool_2, reference margin 11.746 logit, decisive
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_59, reference margin 0.674 logit, decisive
+      flip apibank_query_68: apibank_tool_69 -> apibank_tool_45, reference margin 12.481 logit, decisive
+      flip apibank_query_84: apibank_tool_56 -> apibank_tool_37, reference margin 4.609 logit, decisive
+      flip apibank_query_97: apibank_tool_53 -> apibank_tool_37, reference margin 10.636 logit, decisive
+      flip metatool_which_query_126: metatool_which_tool_197 -> metatool_which_tool_2, reference margin 4.703 logit, decisive
+      flip metatool_which_query_136: metatool_which_tool_35 -> metatool_which_tool_92, reference margin 6.337 logit, decisive
+      flip metatool_which_query_168: metatool_which_tool_45 -> metatool_which_tool_82, reference margin 3.071 logit, decisive
+      flip metatool_which_query_195: metatool_which_tool_9 -> metatool_which_tool_14, reference margin 8.355 logit, decisive
+      flip metatool_which_query_42: metatool_which_tool_145 -> metatool_which_tool_126, reference margin 12.868 logit, decisive
+      flip metatool_which_query_56: metatool_which_tool_25 -> metatool_which_tool_133, reference margin 6.317 logit, decisive
+      flip metatool_which_query_80: metatool_which_tool_199 -> metatool_which_tool_71, reference margin 3.012 logit, decisive
+  8 metatool      10  20/20  0.30     7      7  0.8808  0.6310   13.847   10.405  -0.2712 [-0.4541,-0.0886] 0.071      0.0596        0.274            0
+  8 apibank       10  20/20  0.30     7      7  0.9943  0.9528   13.387    9.890  -0.1593 [-0.3345,+0.0119] 0.443      0.0119        0.150            0
+ 32 all           20  20/20  0.20    16     16  0.9941  0.6682   14.750    9.459  -0.3566 [-0.5043,-0.2050] 0.199      0.1173        0.567            0
+      flip apibank_query_28: apibank_tool_71 -> apibank_tool_53, reference margin 7.247 logit, decisive
+      flip apibank_query_40: apibank_tool_32 -> apibank_tool_53, reference margin 12.001 logit, decisive
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_16, reference margin 7.089 logit, decisive
+      flip apibank_query_65: apibank_tool_2 -> apibank_tool_53, reference margin 14.772 logit, decisive
+      flip apibank_query_68: apibank_tool_69 -> apibank_tool_25, reference margin 17.089 logit, decisive
+      flip apibank_query_71: apibank_tool_60 -> apibank_tool_68, reference margin 7.596 logit, decisive
+      flip apibank_query_84: apibank_tool_56 -> apibank_tool_53, reference margin 8.990 logit, decisive
+      flip apibank_query_97: apibank_tool_53 -> apibank_tool_37, reference margin 10.601 logit, decisive
+      flip metatool_which_query_126: metatool_which_tool_197 -> metatool_which_tool_9, reference margin 5.416 logit, decisive
+      flip metatool_which_query_129: metatool_which_tool_64 -> metatool_which_tool_117, reference margin 6.371 logit, decisive
+      flip metatool_which_query_136: metatool_which_tool_35 -> metatool_which_tool_109, reference margin 7.868 logit, decisive
+      flip metatool_which_query_168: metatool_which_tool_0 -> metatool_which_tool_177, reference margin 2.570 logit, decisive
+      flip metatool_which_query_195: metatool_which_tool_9 -> metatool_which_tool_19, reference margin 8.341 logit, decisive
+      flip metatool_which_query_42: metatool_which_tool_145 -> metatool_which_tool_76, reference margin 10.362 logit, decisive
+      flip metatool_which_query_56: metatool_which_tool_25 -> metatool_which_tool_19, reference margin 6.225 logit, decisive
+      flip metatool_which_query_80: metatool_which_tool_56 -> metatool_which_tool_71, reference margin 7.956 logit, decisive
+ 32 metatool      10  20/20  0.20     8      8  0.9818  0.5311   14.750    8.968  -0.4134 [-0.6242,-0.1916] 0.147      0.0676        0.479            0
+ 32 apibank       10  20/20  0.20     8      8  0.9941  0.8097   13.128    9.516  -0.2998 [-0.4799,-0.0963] 0.250      0.1173        0.567            0

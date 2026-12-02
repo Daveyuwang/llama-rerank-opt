@@ -1,0 +1,2 @@
+org4b ~/rerank-final/bin/stock ~/models/qwen3-reranker-4b-q8_0.gguf
+loc4b ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-4b-q8_0.gguf

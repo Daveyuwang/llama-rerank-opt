@@ -1,0 +1,42 @@
+# quant_matrix.sh run ~/rerank-edge/runs/matrix-p2, 2026-12-01T17:25:35Z
+reverse=1 sessions=2 rounds=5 configs=all
+Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+3d5007204217dc7ff68ba50d945a5ecf2a28bbe34660e19417c1a9d6528089eb  ~/rerank-edge/bin/graph6
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+version: 1.0.0-dev (build 2, commit a4f5d3a)
+built with GNU 14.4.0 for Linux x86_64
+d3: model=~/rerank-edge/models/qwen3-reranker-4b-q4_k_m.gguf kv=q8_0
+3fdd05ccaf53d913a8e182aaaca3705a8f0811e7f2f244814a1b5ac2e76d33f0  ~/rerank-edge/models/qwen3-reranker-4b-q4_k_m.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk q8_0 -ctv q8_0 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+d2: model=~/rerank-edge/models/qwen3-reranker-4b-q4_k_m.gguf kv=f16
+3fdd05ccaf53d913a8e182aaaca3705a8f0811e7f2f244814a1b5ac2e76d33f0  ~/rerank-edge/models/qwen3-reranker-4b-q4_k_m.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+d1: model=~/rerank-edge/models/qwen3-reranker-4b-q8_0.gguf kv=f16
+5d6e608a89b8a74e2dbad431c025b802e683cfa87203e2558e9d2057a159a5c5  ~/rerank-edge/models/qwen3-reranker-4b-q8_0.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c7: model=~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf kv=q8_0
+8f0261aed961d6df78d609b9927e27f19f3660c70d4d03889baaee36925864df  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk q8_0 -ctv q8_0 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c6: model=~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf kv=q4_0
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk q4_0 -ctv q4_0 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c5: model=~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf kv=q8_0
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk q8_0 -ctv q8_0 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c4: model=~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.gguf kv=f16
+ea50c8c72172260674010a7d5731138c7bb0c8ffe7de3159060b4f26eb4b5842  ~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c3: model=~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf kv=f16
+8f0261aed961d6df78d609b9927e27f19f3660c70d4d03889baaee36925864df  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c2: model=~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf kv=f16
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+c1: model=~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf kv=f16
+7ccea76bd1be60e1e67f289bfb85cfec822c62bba4626ed6fa2bc3f8f88ff32f  ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048

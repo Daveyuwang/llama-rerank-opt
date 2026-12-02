@@ -1,0 +1,8 @@
+# Final 0001..0006 (graph7, llama-server sha256 28099c6562fc7e710129be5ed3b30fa112369a0be34c6aa3e7aeed8448bb9eef), no cache cap (GGML_CUDA_GRAPH_CACHE_SIZE=0), GGML_CUDA_GRAPH_DEBUG=1, -np 32 -kvu -b 8192 -ub 2048 -lv 5, bench_server.sh at N = 1, 8 and 32.
+# 06 = Qwen3-Reranker-0.6B Q8_0 (ggml-org), 4b = Qwen3-Reranker-4B Q8_0 (section 4.4); hold = 3 held-out rounds, dev = 10 dev rounds; b1 = padding on, b0 = padding off.
+# python3 -I scripts/graph_cache_keys.py runs/keys (warmups counts CUDA graph captures, the one at server startup included)
+06-dev-b0-nocap.server.log: new keys 116 (116 distinct), evicted captured 0, evicted uncaptured 0, warmups 91, warmup resets 0, padded decodes 0; rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)
+06-hold-b0.server.log: new keys 84 (84 distinct), evicted captured 0, evicted uncaptured 0, warmups 68, warmup resets 0, padded decodes 0; rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)
+06-hold-b1.server.log: new keys 36 (36 distinct), evicted captured 0, evicted uncaptured 0, warmups 29, warmup resets 0, padded decodes 240; rerank graph buckets: enabled
+4b-hold-b0.server.log: new keys 84 (84 distinct), evicted captured 0, evicted uncaptured 0, warmups 68, warmup resets 0, padded decodes 0; rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)
+4b-hold-b1.server.log: new keys 36 (36 distinct), evicted captured 0, evicted uncaptured 0, warmups 29, warmup resets 0, padded decodes 240; rerank graph buckets: enabled

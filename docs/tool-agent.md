@@ -6,11 +6,12 @@ For “At how many frames per second was Spice stalls recorded?”, the planner 
 
 ## Results on the RTX 5080
 
-**For a deployment that already reranks tools, use the five-patch server.** With the planner cache warm, switching
-from stock to five patches cut tool-selection P95 by 67.9 ms and instruction-to-result P95 by 61.3 ms (16.3%).
-Both rerankers completed 15 of the 16 distinct tasks correctly in all four repetitions. Full-path P95 fell from
-359.0 to 314.3 ms in the first session and from 384.7 to 317.8 ms in the reverse-order session.
-[Cache-on summary](../results/tool-agent/cache-on.json)
+**For a deployment that already reranks tools, use the patched server.** This benchmark measured the five-patch build
+(`0001` to `0004` plus the cache and the padding, which were one patch `0005` before they became `0005` and the
+optional `0007`); `0006` was not measured here. With the planner cache warm, switching from stock to five patches cut
+tool-selection P95 by 67.9 ms and instruction-to-result P95 by 61.3 ms (16.3%). Both rerankers completed 15 of the 16
+distinct tasks correctly in all four repetitions. Full-path P95 fell from 359.0 to 314.3 ms in the first session and
+from 384.7 to 317.8 ms in the reverse-order session. [Cache-on summary](../results/tool-agent/cache-on.json)
 
 | Planner cache | Tools offered | Correct / attempts | Select P95 (ms) | Total P50 (ms) | Total P95 (ms) | Mean cached / prompt tokens | Board peak (MiB) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -66,7 +67,7 @@ key nor the database rows. [Tools, fixture and tasks](../scripts/media_catalog.p
 | Direct | All 32, in a fixed alphabetical order |
 | Lexical (optional control) | Four with the largest Jaccard word overlap between the instruction and tool name and description |
 | Stock reranker | Four highest-scoring schemas from the original llama.cpp reranker |
-| Patched reranker | The same four-tool selection procedure with this repository's patches |
+| Patched reranker | The same four-tool selection procedure with the five-patch build (padding on) |
 
 The original llama.cpp server runs the planner for all four policies. The planner uses temperature zero, seed 48,
 one slot, an 8192-token context and reasoning off. The two rerankers score all 32 serialized schemas with
@@ -94,8 +95,12 @@ desktop GPU usage. [Benchmark runner](../scripts/tool_agent_ab.sh)
 
 ## Reproduce
 
-Build both servers and obtain the reranker as in the [repository README](../README.md#try-it). Set `PLANNER_MODEL`
-to a local copy of the planner GGUF. Each output directory must be new. `ROUNDS=1` runs a shorter comparison.
+Build both servers and obtain the reranker as in the [repository README](../README.md#try-it), but build the patched
+server with the padding of the recorded five-patch build:
+`scripts/apply_patches.sh llama.cpp patches/*.patch patches/optional/0007-server-rerank-graph-buckets.patch`. That
+build also has 0006's key fix, which the recorded runs lacked; `GGML_CUDA_GRAPH_CACHE_SIZE=64` below restores their
+cache cap. Set `PLANNER_MODEL` to a local copy of the planner GGUF. Each output directory must be new. `ROUNDS=1`
+runs a shorter comparison.
 
 ```sh
 export MODEL=models/qwen3-reranker-0.6b-q8_0.gguf

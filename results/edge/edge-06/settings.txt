@@ -1,0 +1,37 @@
+2026-12-01T16:39:28Z
+Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+rounds=3 partition=holdout sizes=1 8 32 power=0 reference=first
+tie_logit=0.5 min_top1=0.90 max_decisive_flips=0 min_dndcg=-0.03
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+== orgq8: ~/rerank-final/bin/stock ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48  ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+== locq8: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+== locq8g6: ~/rerank-edge/bin/graph6 ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+3d5007204217dc7ff68ba50d945a5ecf2a28bbe34660e19417c1a9d6528089eb  ~/rerank-edge/bin/graph6
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+version: 1.0.0-dev (build 2, commit a4f5d3a)
+built with GNU 14.4.0 for Linux x86_64
+== q4km: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+8f0261aed961d6df78d609b9927e27f19f3660c70d4d03889baaee36925864df  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+== q4kmctl: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+f0e065a22c92e28f0fb85e17492dc87e2750880970d40d3ee0879440cabae94b  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64

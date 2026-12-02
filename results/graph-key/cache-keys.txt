@@ -1,0 +1,31 @@
+# keys.sh + count_keys.py (a predecessor of scripts/graph_cache_keys.py with the same counters; the debug logs were not kept): one bench_server.sh session each (dev, 10 rounds, -np 32 -kvu -b 8192 -ub 2048, GGML_CUDA_GRAPH_CACHE_SIZE=64, GGML_CUDA_GRAPH_DEBUG=1, -lv 5).
+# old = 0001..0005 (recorded graph_optimize lookup, graph5 sha256 6ee3af9a...), new = 0001..0006 (fixed lookup, graph6 sha256 615f5629...); b1 = padding on, b0 = padding off.
+# 'warmups' counts CUDA graph captures, including the one at server startup. Latencies in the summaries below ran with verbose logging.
+new-b0.server.log: new keys 260 (116 distinct), evicted captured 0, evicted uncaptured 196, warmups 59, warmup resets 0, padded decodes 0
+new-b1.server.log: new keys 43 (43 distinct), evicted captured 0, evicted uncaptured 0, warmups 40, warmup resets 0, padded decodes 660
+old-b0.server.log: new keys 1269 (234 distinct), evicted captured 0, evicted uncaptured 1205, warmups 32, warmup resets 0, padded decodes 0
+old-b1.server.log: new keys 155 (88 distinct), evicted captured 0, evicted uncaptured 91, warmups 37, warmup resets 0, padded decodes 660
+== ~/rerank-edge/trees/diag-runs/keys/new-b0.summary.txt
+{"n": 1, "batches": 200, "p50_ms": 8.545196999989457, "p95_ms": 12.782030999971994, "candidates_per_active_second": 114.37971388751339, "ndcg10": null}
+{"n": 8, "batches": 200, "p50_ms": 28.018449000001056, "p95_ms": 40.38647499999115, "candidates_per_active_second": 322.87617228967366, "ndcg10": 0.9388472464125281}
+{"n": 32, "batches": 200, "p50_ms": 81.58235050001394, "p95_ms": 138.8348339999652, "candidates_per_active_second": 391.28318682463436, "ndcg10": 0.887287574687681}
+prompt tokens processed in the measured rounds: 1126683 (the server prints the counter with 6 significant digits)
+== ~/rerank-edge/trees/diag-runs/keys/new-b1.summary.txt
+{"n": 1, "batches": 200, "p50_ms": 8.321504000008417, "p95_ms": 10.873517999982596, "candidates_per_active_second": 120.1148510820063, "ndcg10": null}
+{"n": 8, "batches": 200, "p50_ms": 20.753561499986972, "p95_ms": 37.35456999999087, "candidates_per_active_second": 339.9239334325705, "ndcg10": 0.9573007587339553}
+{"n": 32, "batches": 200, "p50_ms": 75.81702550001523, "p95_ms": 133.22593899999902, "candidates_per_active_second": 399.37531166476884, "ndcg10": 0.8871532226386645}
+prompt tokens processed in the measured rounds: 1126683 (the server prints the counter with 6 significant digits)
+== ~/rerank-edge/trees/diag-runs/keys/old-b0.summary.txt
+{"n": 1, "batches": 200, "p50_ms": 10.598037500017199, "p95_ms": 22.515001999977358, "candidates_per_active_second": 82.03632703921778, "ndcg10": null}
+{"n": 8, "batches": 200, "p50_ms": 28.507032999982584, "p95_ms": 40.07945099999688, "candidates_per_active_second": 310.7739914789647, "ndcg10": 0.9388472464125281}
+{"n": 32, "batches": 200, "p50_ms": 91.21258650000641, "p95_ms": 136.2148659999889, "candidates_per_active_second": 393.99690712488524, "ndcg10": 0.887287574687681}
+prompt tokens processed in the measured rounds: 1126683 (the server prints the counter with 6 significant digits)
+== ~/rerank-edge/trees/diag-runs/keys/old-b1.summary.txt
+{"n": 1, "batches": 200, "p50_ms": 8.196833500022649, "p95_ms": 10.990316999993865, "candidates_per_active_second": 121.25406681517565, "ndcg10": null}
+{"n": 8, "batches": 200, "p50_ms": 20.756340500014403, "p95_ms": 34.29409099999248, "candidates_per_active_second": 344.2534154319586, "ndcg10": 0.9573007587339553}
+{"n": 32, "batches": 200, "p50_ms": 74.75080950001711, "p95_ms": 131.15263200000982, "candidates_per_active_second": 405.8160603595748, "ndcg10": 0.8871532226386645}
+prompt tokens processed in the measured rounds: 1126683 (the server prints the counter with 6 significant digits)
+~/rerank-edge/trees/diag-runs/keys/new-b0.server.log 1 rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)
+~/rerank-edge/trees/diag-runs/keys/new-b1.server.log 1 rerank graph buckets: enabled
+~/rerank-edge/trees/diag-runs/keys/old-b0.server.log 1 rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)
+~/rerank-edge/trees/diag-runs/keys/old-b1.server.log 1 rerank graph buckets: enabled

@@ -1,0 +1,15 @@
+ref  = ~/rerank-edge/runs/matrix-pooled/c1/patched.jsonl
+cand = ~/rerank-edge/runs/matrix-pooled/c3/patched.jsonl
+  N scope    queries rounds  top1 flips decis. max|ds| p95|ds| max|dlg| p95|dlg|    dNDCG            95% CI tau_b ref max|ds| ref max|dlg| ref unstable
+  1 all           20  20/20  1.00     0      0  0.0739  0.0080    2.058    1.610        -                 -     -      0.0000        0.000            0
+  1 metatool      10  20/20  1.00     0      0  0.0051  0.0051    0.793    0.793        -                 -     -      0.0000        0.000            0
+  1 apibank       10  20/20  1.00     0      0  0.0739  0.0739    2.058    2.058        -                 -     -      0.0000        0.000            0
+  8 all           20  20/20  0.90     2      1  0.1875  0.0517    1.944    1.403  +0.0142 [-0.0112,+0.0574] 0.836      0.0063        0.066            0
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_69, reference margin 0.781 logit, decisive
+      flip metatool_which_query_80: metatool_which_tool_117 -> metatool_which_tool_199, reference margin 0.408 logit, near tie
+  8 metatool      10  20/20  0.90     1      0  0.1356  0.0091    1.944    0.960  +0.0400 [+0.0000,+0.1169] 0.757      0.0063        0.066            0
+  8 apibank       10  20/20  0.90     1      1  0.1875  0.0580    1.912    1.456  -0.0115 [-0.0287,+0.0026] 0.914      0.0039        0.055            0
+ 32 all           20  20/20  0.95     1      1  0.6023  0.0161    3.890    1.559  +0.0075 [-0.0142,+0.0341] 0.799      0.0313        0.176            0
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_69, reference margin 0.694 logit, decisive
+ 32 metatool      10  20/20  1.00     0      0  0.0770  0.0009    2.253    1.067  +0.0107 [+0.0000,+0.0320] 0.753      0.0112        0.123            0
+ 32 apibank       10  20/20  0.90     1      1  0.6023  0.0426    3.890    1.757  +0.0044 [-0.0340,+0.0524] 0.845      0.0313        0.176            0

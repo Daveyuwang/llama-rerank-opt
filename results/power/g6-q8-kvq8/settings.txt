@@ -1,0 +1,13 @@
+sampler=nvidia-smi interval_ms=100 partition=holdout sizes=32
+settle=10 idle=15 load=25 trim=1
+server_args=--reranking -ngl 99 --fit off -fa on -c 32768 -ctk q8_0 -ctv q8_0 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+model=~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf
+3d5007204217dc7ff68ba50d945a5ecf2a28bbe34660e19417c1a9d6528089eb  ~/rerank-edge/bin/graph6
+22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48  ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+version: 1.0.0-dev (build 2, commit a4f5d3a)
+built with GNU 14.4.0 for Linux x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+pstate, power.limit [W], power.default_limit [W], clocks.max.sm [MHz]
+P3, 360.00 W, 360.00 W, 3090 MHz

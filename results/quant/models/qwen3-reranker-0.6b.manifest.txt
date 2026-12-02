@@ -1,0 +1,44 @@
+# quant_matrix.sh quantize ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models, 2026-12-01T16:35:45Z
+Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+$ python3 -B /mnt/d/Projects/rerank-spike/llama-rerank-opt/scripts/make_calibration.py /mnt/d/Projects/rerank-spike/data/cases.jsonl ~/rerank-edge/models/calib-dev.txt
+dev cases 20 (apibank 10, metatool 10), prompts 640, characters 599215, bytes 605235
+workload sha256 89ef79e89aab13efa35c5c2922dd758a1d78d7cd596221b169aa71c7bbb6fd33
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-imatrix --version > ~/rerank-edge/models/qwen3-reranker-0.6b-version.log 2>&1
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-imatrix -m ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf -f ~/rerank-edge/models/calib-dev.txt --parse-special -c 512 -b 512 -ngl 99 -fa on --no-ppl -o ~/rerank-edge/models/qwen3-reranker-0.6b-imatrix-dev.gguf > ~/rerank-edge/models/qwen3-reranker-0.6b-imatrix.log 2>&1
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-quantize ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf Q8_0 > ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.log 2>&1
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-quantize --imatrix ~/rerank-edge/models/qwen3-reranker-0.6b-imatrix-dev.gguf --tensor-type cls\\.output=q8_0 ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf Q4_K_M > ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log 2>&1
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-quantize --imatrix ~/rerank-edge/models/qwen3-reranker-0.6b-imatrix-dev.gguf --tensor-type cls\\.output=q8_0 ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.gguf IQ4_XS > ~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log 2>&1
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-quantize ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf Q4_K_M > ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.log 2>&1
+# llama-imatrix --version
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+# llama-quantize build
+version: 1.0.0-dev (build 1, commit b94959a)
+# imatrix chunks
+0.01.157.926 I compute_imatrix: computing over 270 chunks, n_ctx=512, batch_size=512, n_seq=1
+# rank head and token embedding types (the override and the type converted to)
+~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.log:[   1/ 311] cls.output.weight                    - [  1024,      2,      1,      1], type =    f16, converting to q8_0 .. size =     0.00 MiB ->     0.00 MiB
+~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.log:[   3/ 311] token_embd.weight                    - [  1024, 151669,      1,      1], type =    f16, converting to q8_0 .. size =   296.23 MiB ->   157.37 MiB
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log:llama_tensor_get_type: cls.output.weight                    - applying manual override: q4_K -> q8_0
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log:[   1/ 311] cls.output.weight                    - [  1024,      2,      1,      1], type =    f16, 
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log:====== llama_model_quantize_impl: did not find weights for cls.output.weight
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log:[   3/ 311] token_embd.weight                    - [  1024, 151669,      1,      1], type =    f16, 
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.log:====== llama_model_quantize_impl: did not find weights for token_embd.weight
+~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log:llama_tensor_get_type: cls.output.weight                    - applying manual override: iq4_xs -> q8_0
+~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log:[   1/ 311] cls.output.weight                    - [  1024,      2,      1,      1], type =    f16, 
+~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log:====== llama_model_quantize_impl: did not find weights for cls.output.weight
+~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log:[   3/ 311] token_embd.weight                    - [  1024, 151669,      1,      1], type =    f16, 
+~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.log:====== llama_model_quantize_impl: did not find weights for token_embd.weight
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.log:[   1/ 311] cls.output.weight                    - [  1024,      2,      1,      1], type =    f16, converting to q4_K .. size =     0.00 MiB ->     0.00 MiB
+~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.log:[   3/ 311] token_embd.weight                    - [  1024, 151669,      1,      1], type =    f16, converting to q6_K .. size =   296.23 MiB ->   121.50 MiB
+# sha256
+7ccea76bd1be60e1e67f289bfb85cfec822c62bba4626ed6fa2bc3f8f88ff32f  ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+43d0fd5ccf6a5b0f258353cd17d055411b028dab01bc85b1cf116bc147a0591e  ~/rerank-edge/models/calib-dev.txt
+9bf94322554b690c1d6f78e964860f9a65199fcf52dae7ed1716c773d1f3a025  ~/rerank-edge/models/qwen3-reranker-0.6b-imatrix-dev.gguf
+9554ddd34ad5ed245be728b2fdadb05c6d03bf94750bf930c22be31857d327d8  ~/rerank-edge/models/qwen3-reranker-0.6b-q8_0.gguf
+8f0261aed961d6df78d609b9927e27f19f3660c70d4d03889baaee36925864df  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+ea50c8c72172260674010a7d5731138c7bb0c8ffe7de3159060b4f26eb4b5842  ~/rerank-edge/models/qwen3-reranker-0.6b-iq4_xs.gguf
+f0e065a22c92e28f0fb85e17492dc87e2750880970d40d3ee0879440cabae94b  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf

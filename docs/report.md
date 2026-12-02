@@ -1,9 +1,14 @@
 # Faster `/v1/rerank` in llama.cpp for causal rerankers: design and measurements
 
-This report covers the five patches in `patches/`, made against llama.cpp
+This report covers the six patches in `patches/` and the optional seventh in `patches/optional/`, made against llama.cpp
 [b94959a](https://github.com/ggml-org/llama.cpp/commit/b94959a64d011915d77a5381c7d4846dcda99530). Sections 4.1 to 4.9
-measure the first four patches (`0001` to `0004`); sections 4.10 and 4.11 add Nsight Systems profiling and the
-shape-bucketed CUDA Graph patch (`0005`). All measurements below ran on that base with these patches.
+measure the first four patches (`0001` to `0004`), apart from the CUDA Graph comparisons at the end of section 4.4.
+Sections 4.10 to 4.13 add Nsight Systems profiling and the CUDA Graph patches: the multi-key graph cache (`0005`), a fix
+to its cache key (`0006`, section 2.6) and the optional rerank shape padding (`0007`). Section 4.14 runs the five-patch
+build in a tool-selection agent, and sections 4.15 and 4.16 measure quantized weights and KV caches, power and memory.
+All measurements ran on that base, with these patches or with builds of the earlier patch series that section 2 lists,
+apart from the stock profile on the development base e4b620a in section 1 and the paired prefix-capacity follow-up on
+4663f9c in section 7.
 
 ## 1. Background
 
@@ -32,10 +37,30 @@ mask is block diagonal: each token sees only its own sequence. This costs time i
 | 0002 tokenize the query once | `tools/server/server-common.*`, `server-context.cpp` | +65/-1 | +18 | 0001 |
 | 0003 skip fully masked K/V blocks | `ggml-cuda/fattn-common.cuh`, `fattn-mma-f16.cuh` | +185/-29 | +110/-6 | base |
 | 0004 whole tiles on sm_120 for short K/V | `ggml-cuda/fattn-common.cuh` | +3/-1 | | base |
-| 0005 multi-key CUDA Graph cache & rerank buckets | `ggml-cuda/{common.cuh,ggml-cuda.cu}`, `common/common.cpp`, `tools/server/server-context.cpp` | +145/-25 | | 0001 |
+| 0005 multi-key CUDA Graph cache | `ggml-cuda/{common.cuh,ggml-cuda.cu}` | +94/-22 | +77 | 0002 |
+| 0006 graph cache key before allocation, no default cache cap | `ggml-cuda/ggml-cuda.cu` | +8/-4 | +30 | 0005 |
+| 0007 (optional) rerank shape padding and its startup guard | `common/common.{h,cpp}`, `tools/server/server-context.cpp` | +166/-3 | +141 | 0006 |
 
-The test lines of 0001 and 0002 are in `tools/server/tests/unit/test_rerank.py`, those of 0003 in
-`tests/test-backend-ops.cpp`.
+The test lines of 0001, 0002 and 0005 to 0007 are in `tools/server/tests/unit/test_rerank.py`, those of 0003 in
+`tests/test-backend-ops.cpp`. The C code of 0005 applies to the base; its tests call `qwen3_reranker()` and `rerank()`
+from the tests of 0001 and follow those of 0002. 0005 is meant to be used with 0006, which fixes two defects found after
+the first measurements (section 2.6). `scripts/apply_patches.sh` applies 0001 to 0006; 0007 is in `patches/optional/`,
+and section 2.7 says when it pays off.
+
+**Builds of the earlier patch series.** Until December 1, one patch 0005 held both the multi-key cache and the padding
+with its guard, now 0005 and 0007. The builds `graph`, `graph6` and `graph7` of sections 4.4 and 4.10 to 4.16 therefore
+contain the padding and switch it with `LLAMA_RERANK_GRAPH_BUCKETS`. "Five patches" (`graph`) are the four patches plus
+the cache and the padding, without 0006; `graph6` adds 0006 before its final revision, with a default cache cap of 64;
+`graph7` is 0001 to 0007 as published except for the server tests, which were reorganized for the split, a comment in
+0005, and the output flag of the pad tokens in 0007, which only stops a warning that llama logs for every padded decode
+(section 2.7). A run of `graph7` with padding off stands for 0001 to 0006. The builds of the published patches are
+`split6` (0001 to 0006) and `split7` (0001 to 0007): section 4.12 compares `split6` with `graph7` and runs `split6` and
+`split7` on prompts sent once, and section 4.4 quotes the 4B result of those runs. Sections 4.1 to 4.14 were measured
+before the runtime guard existed and without 0006, apart from the December 1 runs; the guard does not change the
+commands they ran. Sections 4.15 and 4.16, the held-out 4B A/B of section 4.4, the first repeat of section 4.13 and the
+capped repeat of section 4.12 used `graph6` (section 4.15 says what changed). The 4B development comparison and the
+held-out padding A/B of section 4.4, the uncapped repeat and the held-out padding A/B of section 4.12, and the last
+repeat of section 4.13 used `graph7`. Section 6 tests the published patches.
 
 ### 2.1 Share the query prefix in a request (0001)
 
@@ -145,7 +170,7 @@ count (the first ubatches of a prompt, multi-sequence ubatches) and slower on lo
 tiles is sparse. 0004 enables whole tiles on `GGML_CUDA_CC_BLACKWELL` when `n_kv <= 2 * n_q`; other GPUs are
 unchanged.
 
-### 2.5 Multi-key CUDA Graph cache and rerank shape bucketing (0005)
+### 2.5 Multi-key CUDA Graph cache (0005)
 
 `ggml-cuda` at `b94959a` already supports CUDA Graph capture and replay (splitting ~900 kernels into 512-node chunks),
 but keys its `cuda_graphs` map solely on `cgraph->nodes[0]` and requires two consecutive calls with identical node
@@ -154,22 +179,86 @@ change in prompt token count overwrites the single entry and triggers `CUDA grap
 back to ~903 direct `cudaLaunchKernel` calls introduces 3.7 to 8.5 ms median dispatch overhead and 20 to 30 ms WDDM
 queue spikes on N=1 requests.
 
-0005 fixes both sides with +145/-25 lines:
+0005 keeps one graph per batch shape, with +94/-22 lines in `ggml-cuda` and 77 lines of server tests. It replaces the
+single `const void *` key with a 64-bit FNV-1a structural signature over `cgraph->nodes[0]`, `n_nodes`, and each
+node's op, type, dimensions, and data pointers (exact `memcmp` verification in `ggml_cuda_graph_update_required`
+remains unchanged, so a hash collision cannot cause stale replay). It caps the cache at `GGML_CUDA_GRAPH_CACHE_SIZE`
+(default 64; ~2.3 MiB VRAM per captured graph), evicts unwarmed one-shot entries (`instances.empty()`) before warm
+captured graphs, and extends the idle sweep from 10 s to 60 s so that graphs survive interleaved N=32 bursts. A batch
+shape is captured on its second use and replayed from its third, as long as it recurs within the idle window.
+`GGML_CUDA_GRAPH_DEBUG=1` logs every new cache key, every eviction under the cap and the first node field that changed
+when a cached graph must be updated; the idle sweep evicts without a log line.
 
-- **Structural multi-entry LRU cache (`ggml-cuda`).** Replaces the single `const void *` key with a 64-bit FNV-1a
-  structural signature over `cgraph->nodes[0]`, `n_nodes`, and each node's op, type, dimensions, and data pointers
-  (exact `memcmp` verification in `ggml_cuda_graph_update_required` remains unchanged, so a hash collision cannot cause
-  stale replay). Caps the cache at `GGML_CUDA_GRAPH_CACHE_SIZE` (default 64; ~2.3 MiB VRAM per captured bucket),
-  evicting unwarmed one-shot entries (`instances.empty()`) before warm captured graphs, and extends the idle sweep from
-  10 s to 60 s so hot buckets survive interleaved N=32 bursts.
+### 2.6 Graph cache key before allocation (0006)
+
+In 0005, `ggml_backend_cuda_graph_optimize` looks up the graph cache while the scheduler is still splitting the
+graph, before the tensors are allocated. The structural key includes data pointers, so this key never matches the one
+`graph_compute` looks up afterwards, and every batch shape leaves a second cache entry that is never captured. The
+extra entries take half the cache, and a shape whose real entry is evicted before its second use is not captured.
+0006 replaces the lookup with the check that `ggml_cuda_graph_set_enabled` makes for a new entry (Volta or newer,
+graphs not disabled), which creates no entry. Its server test runs with a two-entry cache and also checks that each
+batch shape has one key.
+
+0006 also drops 0005's default cap of 64 graphs. A forward pass can need more graphs than that: with `--n-cpu-moe`,
+every layer whose experts stay on the CPU starts a new GPU split, and each split has its own graph. A cap below the
+number of splits evicts every graph before its second use, so none is ever captured. Without
+`GGML_CUDA_GRAPH_CACHE_SIZE`, only the idle sweep evicts, as in stock (after 60 s instead of 10 s); the variable still
+sets a cap. The price is memory. Stock keys graphs by their first node and so holds about one per split, while the
+structural keys keep one entry per batch shape used in the last 60 s. Over the 10 dev rounds of section 4.12 without
+padding that was 116 entries and 91 captured graphs, about 200 MiB for the 0.6B model at the 2.3 MiB per graph of
+section 4.11. With the padding of 0007 the same dev rounds needed 43 entries (`graph6`, none evicted, so its cap did
+not apply), and three held-out rounds 36 (section 6).
+
+In the configuration of section 4.12 (dev queries, 10 rounds, one session per build with debug logging), 0006 cut
+the distinct cache keys from 88 to 43 with padding and from 234 to 116 without, and, with the cache capped at 64 in
+both builds, raised the CUDA graph captures without padding (the one at startup included) from 32 to 59; without the
+cap, 0006 captures 91 (section 6). Captured graphs were never evicted in either build. In a latency A/B of the
+recorded five-patch binary against `graph6` (4 sessions, dev, [`results/graph-key/`](../results/graph-key/)), padding on
+showed no difference: every P95 interval includes 0 and the scores are identical. With padding off, 0006 cut N=1 P95
+from 33.3 to 15.6 ms (95% interval -59.5% to -31.4%) and N=8 MetaTool P95 by 34%, while N=32 P95 rose 3.1% (+1.3% to
++5.4%). The padding-off arms of sections 4.12 and 4.13 ran without 0006. Both sections repeat them with 0006, once
+under the cap of 64 (`graph6`) and once without it (`graph7`).
+
+### 2.7 Rerank shape padding (optional 0007)
+
+Without padding, a batch shape that does not recur never gets a graph. 0007 pads rerank batches to a few bucket
+sizes, so that requests of different lengths share shapes, with +166/-3 lines and 141 lines of server tests:
+
 - **Causal unified-KV rerank bucket padding (`common.cpp`, `server-context.cpp`).** Reserves one extra `seq_id`
   (`n_parallel`) when unified KV and RANK pooling are enabled (zero extra KV VRAM since `n_stream == 1`). Before
   `decode()`, causal unified-KV rerank sub-batches are padded in `batch.view` up to the next bucket in
-  `{128, 192, 256, 384, 512, 768, 1024, 1536, 2048}` using `pad_seq_id` with `output = false` and immediately cleared
-  via `llama_memory_seq_rm(mem, pad_seq_id, -1, -1)` after `decode()`. Because `pad_seq_id` is isolated by the causal
-  mask, real slots never attend to pad tokens, `cls` pooling ignores `pad_seq_id`, `/metrics` counts only the real
-  sub-batch length, and KV-pressure retries automatically fall back to unpadded execution. Toggleable with
-  `LLAMA_RERANK_GRAPH_BUCKETS=0`.
+  `{128, 192, 256, 384, 512, 768, 1024, 1536, 2048}` with tokens of an extra sequence `pad_seq_id`, which
+  `llama_memory_seq_rm(mem, pad_seq_id, -1, -1)` clears right after `decode()`. Because `pad_seq_id` is isolated by the
+  causal mask, real slots never attend to pad tokens. The pad tokens are outputs, as llama makes every token of an
+  embeddings batch, so RANK pooling also computes a score for `pad_seq_id`, which the server never reads: it takes the
+  scores of the slots' sequences. `/metrics` counts only the real sub-batch length. After each padded decode the server
+  checks that `pad_seq_id` holds no position. If the padded batch finds no KV slot, the server logs
+  `rerank pad: decode failed with K pad tokens, retrying without padding` and decodes the same tokens unpadded (a
+  server test reaches this path, section 6). Toggleable with `LLAMA_RERANK_GRAPH_BUCKETS=0`.
+- **Runtime guard (`server-context.cpp`).** Padding only pays off when ggml-cuda can capture the padded shapes, so
+  the server decides once at startup, after the slots exist, and logs `rerank graph buckets: enabled` or
+  `disabled (REASON)`. It turns padding off:
+  - with `LLAMA_RERANK_GRAPH_BUCKETS=0`;
+  - when no CUDA device is registered (Metal, CPU, ROCm and MUSA builds), when the CUDA backend reports no
+    `USE_GRAPHS` feature or `GGML_CUDA_DISABLE_GRAPHS` is set, when `--device` selects no CUDA device or a device of
+    another backend (an RPC server included), and, without `--device`, when an RPC server is registered;
+  - when the model or KV cache is not fully on the GPU: `-ngl` (after `--fit` has chosen it) leaves a layer or the
+    output layer on the CPU, `-nkvo` keeps the KV cache in host memory, or `--override-tensor` (also through
+    `--cpu-moe`) places tensors elsewhere;
+  - when the context cannot isolate a pad sequence: a non-causal model, a KV cache that is not unified, a recurrent
+    or hybrid model, a sliding-window KV cache without `--swa-full`, a draft model, or no sequence id left above the
+    slots.
+
+  A compile-time `#ifdef GGML_USE_CUDA` would miss most of these cases: the define is also set for ROCm and MUSA
+  builds, and it says nothing about offload, device selection or the context.
+
+**When 0007 pays off.** For single-document requests sent one at a time to the 0.6B model, padding cut the
+held-out N=1 P95 by a further 19% against 0001 to 0006 when the requests repeat, and by 25%, with 3% more throughput,
+when every prompt is new (section 4.12). Where batches are long or the model is larger it costs throughput: about 2% at
+N=8 and 32 with the 0.6B model (section 4.12), 8% and 5% with the 4B model (section 4.4), and 7% for new
+single-document prompts with the 4B model (section 4.12). Under concurrent mixed load it raised the pooled P95 at all
+four load points (section 4.13). The series therefore stops at 0006, and 0007 suits deployments that send mostly
+single documents to a small model.
 
 ## 3. Method
 
@@ -202,10 +291,10 @@ A short vLLM run right after gave the usual latencies. That A/B and the run with
 and the numbers below come from the repeat; the llama.cpp results of the first run agree with it (N=32 throughput
 +80.1% against +81.9%).
 
-**Kernels.** `test-backend-ops perf` on FA shapes of Qwen3-0.6B (head dim 128, 16 Q heads, 8 KV heads); each case
-runs all builds back to back with the order rotated every repetition. Whole-model prefill uses `llama-bench` with the
-same rotation. The RTX 5080 runs long kernels near its 340 W limit at about 2.7 GHz, single samples swing by about
-5%, and with 6 repetitions differences below 2% cannot be resolved. These two measurements ran with an earlier
+**Kernels.** `test-backend-ops perf` on FA shapes of Qwen3-0.6B (head dim 128, 16 Q heads, 8 KV heads); each case runs
+all builds back to back with the order rotated every repetition. Whole-model prefill uses `llama-bench` with the same
+rotation. The RTX 5080 runs long kernels close to its power limit (360 W) at about 2.7 GHz, single samples swing by
+about 5%, and with 6 repetitions differences below 2% cannot be resolved. These two measurements ran with an earlier
 version of 0001; neither `llama-bench` nor `test-backend-ops` contains server code.
 
 **Environment.** RTX 5080 16 GB (sm_120), Windows 11 driver 617.42, WSL2 (kernel 6.18), CUDA 13.0 for llama.cpp.
@@ -286,6 +375,42 @@ completes N=32 requests 21% faster than vLLM and N=8 requests 7% faster; at N=8 
 against 67.8 ms) and the longer tail (P95 165.2 against 129.8 ms). With this model the work is compute-bound, and
 llama.cpp's int8 kernels for Q8_0 weights do less work than vLLM's bf16 ones, so this comparison mixes the weight
 format with the frameworks.
+
+**With the CUDA Graph patches.** A held-out A/B of the four patches against `graph6` (0001 to 0006 with the padding of
+0007 on; 2 sessions of 5 rounds, same 4B file) shows that these patches help the 4B model only at N=1. Over both
+domains, N=1 P95 fell 14.7% (35.2 to 30.0 ms, interval -17.8% to -13.1%) and throughput rose 14.2%, while P95 rose 3.5%
+at N=8 and 3.1% at N=32 and throughput fell 5.4% and 3.4%. MetaTool and APIBank requests have separate latency ranges at
+N=8 and 32, so the table splits them:
+
+| N | Scope | Four patches P50 / P95 (ms) | `graph6` P50 / P95 (ms) | P95 change (95% CI) | Throughput |
+| --- | --- | ---: | ---: | --- | ---: |
+| 1 | all | 25.2 / 35.2 | 21.2 / 30.0 | -14.7% (-17.8%, -13.1%) | +14.2% |
+| 8 | metatool | 36.3 / 44.2 | 36.7 / 52.5 | +18.8% (-5.4%, +22.0%) | -0.8% |
+| 8 | apibank | 107.7 / 126.2 | 128.8 / 130.4 | +3.3% (+2.9%, +5.6%) | -6.9% |
+| 32 | metatool | 96.1 / 113.9 | 105.6 / 136.1 | +19.5% (0.0%, +21.0%) | -9.6% |
+| 32 | apibank | 478.2 / 509.6 | 495.5 / 525.7 | +3.2% (+0.7%, +3.8%) | -2.0% |
+
+Both builds evaluate the same 550,964 prompt tokens per session, and the top-1 document agrees on every request.
+[A/B summary and runs](../results/cuda-graph-4b/)
+
+**The padding costs the 4B model time.** The development comparison of section 4.12 with the 4B model (six sessions;
+four patches against `graph7` with padding off and on, no cache cap) separates the cache from the padding.
+Without padding, 0001 to 0006 matched or beat the four patches at every size: N=1 P95 -7.1% (interval -31.8% to -3.2%)
+with 18.0% more throughput, N=8 P95 -2.6%, N=32 P95 +0.4%. Turning padding on cost throughput at N=8 (-5.6%) and N=32
+(-3.6%; MetaTool -13.0%, its P95 +13.0%, interval +9.3% to +16.4%) and gained nothing at N=1 (P95 +5.4%, interval -3.0%
+to +17.7%). At N=8 and 32 a 4B forward pass is long enough that the launch overhead that graph replay removes matters
+little (+1.8% and +0.3% throughput without padding), while each pad token costs as much as a real one; at N=1, where
+replay helps, the cache without padding already captures the batch shapes that repeat.
+[Development comparison](../results/graph-tail/dev-4b-0006.json)
+
+A held-out A/B confirmed it (`ab_holdout.sh`, 3 sessions of 5 rounds with the three servers in rotated order; `graph7`
+without a cache cap, padding off through `LLAMA_RERANK_GRAPH_BUCKETS=0` in a wrapper). Against the four patches, padding
+off cut N=1 P95 by 5.5% (interval -11.6% to -0.3%) with 12.2% more throughput and stayed within 2.4% of their P95 at N=8
+and 32. Turning padding on raised the P95 by 9.6% at N=8 (+4.1% to +19.5%) and 3.1% at N=32 (+0.6% to +5.8%), cut
+throughput by 7.9% and 4.7%, and changed N=1 P95 by +5.0% (-0.8% to +13.0%). With the 4B model, 0001 to 0006 without
+0007 is the better build. With prompts that do not repeat (section 4.12), 0001 to 0006 also cut the N=1 P95 by 5.4%
+against four patches (-10.5% to +0.3%), while 0007 raised it by 3.0% (+0.1% to +6.5%) and cost 6.8% of throughput.
+[Held-out comparisons](../results/padding-holdout/) · [Requests sent once](../results/patch-split/)
 
 ### 4.5 Other server configurations
 
@@ -401,15 +526,15 @@ with matched no-profiler runs.
 | llama.cpp `all`, alternating 102/207 tok | 10.70 | 14.47 (27.5 max) | 5.07 | 8.79 | 1.43 | 903 (903 direct) | 0% |
 | llama.cpp `all`, dev `metatool` (101 to 147 tok) | 10.28 | 12.21 | 4.53 | 4.06 | 1.60 | 903 (903 direct) | 0% |
 | llama.cpp `all`, dev `apibank` (219 to 260 tok) | 11.69 | 11.91 | 6.21 | 7.20 | 1.54 | 903 (903 direct) | 0% |
-| llama.cpp `all + 0005`, dev `metatool` (bucketed) | 7.1 (holdout) | 10.2 (holdout) | 4.92 | 0.61 | 1.24 | 903 (2 graph launches) | 100% |
-| llama.cpp `all + 0005`, dev `apibank` (bucketed) | 10.1 (holdout) | 12.0 (holdout) | 6.21 | 0.75 | 1.61 | 903 (2 graph launches) | 100% |
+| llama.cpp five patches (`graph`), dev `metatool` (bucketed) | 7.1 (holdout) | 10.2 (holdout) | 4.92 | 0.61 | 1.24 | 903 (2 graph launches) | 100% |
+| llama.cpp five patches (`graph`), dev `apibank` (bucketed) | 10.1 (holdout) | 12.0 (holdout) | 6.21 | 0.75 | 1.61 | 903 (2 graph launches) | 100% |
 | vLLM APC-OFF + PIECEWISE Graph, fixed 189 tok | 6.22 | 14.57 | 2.49 | 0.90 | 3.32 | 281 | 100% |
 | vLLM APC-OFF + PIECEWISE Graph, dev `metatool` | 9.51 | 13.13 | 2.37 | 1.93 | 3.75 | 281 | 100% |
 | vLLM APC-OFF + PIECEWISE Graph, dev `apibank` | 9.18 | 11.23 | 3.48 | 2.21 | 3.99 | 253 | 100% |
 | vLLM APC-OFF + `--enforce-eager`, fixed 189 tok | 11.08 | 13.28 (27.1 max) | | | | eager | 0% |
 | vLLM APC-ON + PIECEWISE Graph, fixed 189 tok | 5.60 | 5.64 | 1.89 | 0.81 | 3.51 | 281 | 100% |
 
-The two `all + 0005` rows come from the second pass of a later trace of the five-patch build
+The two five-patch rows come from the second pass of a later trace of the five-patch build
 (`results/profile/nsys_llama_p2_buckets.txt`); their wall-clock columns are the held-out P50 and P95 of section 4.11.
 
 The vLLM `nsys` columns leave out attention. In both vLLM traces the steady-state request bursts (253, 281 or 309
@@ -454,12 +579,12 @@ Three findings stand out:
   Hardware-counter metrics via Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) require enabling GPU Performance
   Counters for all users in the Windows NVIDIA Control Panel (`ERR_NVGPUCTRPERM` under WSL2; see section 7).
 
-### 4.11 Shape-bucketed CUDA Graph replay (0005)
+### 4.11 Shape-bucketed CUDA Graph replay (five patches)
 
-Frozen held-out A/B comparing `all` (0001 to 0004) against `graph` (0001 to 0005) in the same rotated sessions
-(2 sessions of 5 rounds, profiler off, `results/cuda-graph/ab-all-graph.json`), plus cross-checks against the
-`stock` and `vLLM` (APC ON) held-out runs recorded in the earlier sessions of sections 4.1 and 4.3
-(`results/cuda-graph/cross-compare.txt`):
+Frozen held-out A/B comparing `all` (0001 to 0004) against `graph` (five patches: the cache and the padding, before
+0006) in the same rotated sessions (2 sessions of 5 rounds, profiler off, `results/cuda-graph/ab-all-graph.json`), plus
+cross-checks against the `stock` and `vLLM` (APC ON) held-out runs recorded in the earlier sessions of sections 4.1 and
+4.3 (`results/cuda-graph/cross-compare.txt`):
 
 | N | Scope | `all` P50 / P95 (ms) | `graph` P50 / P95 (ms) | `all -> graph` P95 (95% CI) | `all -> graph` Thru | `vLLM` (APC ON, earlier sessions) P50 / P95 |
 | --- | --- | ---: | ---: | --- | ---: | ---: |
@@ -482,10 +607,10 @@ Frozen held-out A/B comparing `all` (0001 to 0004) against `graph` (0001 to 0005
   29.5% higher throughput; on `N=32 / metatool` it has the lower P50 (29.0 vs 38.4 ms) and the higher P95 (146.3 vs
   49.1 ms).
 - **Prompt tokens, top-1 agreement and VRAM.** Both `all` and `graph` evaluate exactly 550,964 prompt tokens per
-  session; all 12 `test_rerank.py` server tests pass; `top-1` agreement against `stock` is 100% at N=1, N=8, and N=32
+  session; all 12 server tests of 0001 and 0002 pass; `top-1` agreement against `stock` is 100% at N=1, N=8, and N=32
   (`dNDCG@10 = +0.0002` at N=32; N=1 `max|ds| = 0.0041`, `metatool` `0.0000`). Capturing 6 distinct buckets adds +14 MiB
-  of GPU VRAM (~2.3 MiB per bucket), and LRU eviction under `GGML_CUDA_GRAPH_CACHE_SIZE=4` bounds the delta back to
-  +6 MiB.
+  of GPU VRAM (~2.3 MiB per bucket), and eviction under `GGML_CUDA_GRAPH_CACHE_SIZE=4` (uncaptured entries first, then
+  the least recently used) bounds the delta back to +6 MiB.
 - At N=8 on APIBank, six of 100 five-patch requests and four of 100 four-patch requests took over 100 ms. The P95
   increase appeared in both sessions. The request logs record HTTP latency and leave the cause of those stalls open.
 
@@ -507,16 +632,16 @@ requests and all finished below 100 ms. For N=1 over both domains, P95 fell from
 We carried the existing padding rule into holdout. [Dev comparison](../results/graph-tail/dev.json) ·
 [Raw development runs and settings](../results/graph-tail/dev.tar.gz)
 
-Padding changed the top result on one of the 20 development queries at N=8. For `apibank_query_24`, A and B
-ranked tool 33 (0.01571) just above the labeled tool 23 (0.01538). C placed tool 23 first (0.01761) in all 60
-repetitions. At N=32 every development query retained the same top result. [Development requests](../results/graph-tail/dev.tar.gz)
+Padding changed the top result on one of the 20 development queries at N=8. For `apibank_query_24`, A and B ranked tool
+33 (0.01571) just above the labeled tool 23 (0.01538). C placed tool 23 first (0.01761) in all 60 repetitions. At N=32
+every development query retained the same top result. [Development requests](../results/graph-tail/dev.tar.gz)
 
-**Keep padding enabled by default for this configuration.** On holdout, APIBank N=8 P95 fell 6.0%
-(95% interval, 4.0% to 7.7% lower), while the median rose from 28.0 to 29.6 ms. Each server completed 400 such
-requests with zero over 100 ms. The four session P95s were 33.1, 32.6, 32.5 and 32.4 ms for A, and 30.6, 30.5,
-30.8 and 30.7 ms for C. Single-document P95 fell 69.2%. Both results met the preselected thresholds of at most a
-10% APIBank P95 increase at the upper confidence bound and at least a 30% single-document P95 reduction.
-The slower APIBank tail in section 4.11 did not recur, so its cause remains unresolved.
+**The first run kept padding on by default** (before 0006; the repeats below narrow the effect, and the padding is now
+the optional 0007). On holdout, APIBank N=8 P95 fell 6.0% (95% interval, 4.0% to 7.7% lower), while the median rose from
+28.0 to 29.6 ms. Each server completed 400 such requests with zero over 100 ms. The four session P95s were 33.1, 32.6,
+32.5 and 32.4 ms for A, and 30.6, 30.5, 30.8 and 30.7 ms for C. Single-document P95 fell 69.2%. Both results met the
+preselected thresholds of at most a 10% APIBank P95 increase at the upper confidence bound and at least a 30%
+single-document P95 reduction. The slower APIBank tail in section 4.11 did not recur, so its cause remains unresolved.
 [Held-out comparisons](../results/graph-tail/holdout.json)
 
 | Candidates | Holdout queries | Four patches P50 / P95 (ms) | Five patches P50 / P95 (ms) | Four patches (candidates/s) | Five patches (candidates/s) |
@@ -531,34 +656,88 @@ The slower APIBank tail in section 4.11 did not recur, so its cause remains unre
 | 32 | MetaTool | 30.3 / 41.8 | 28.4 / 35.6 | 997.9 | 1100.2 |
 | 32 | APIBank | 119.5 / 133.0 | 115.6 / 123.6 | 264.8 | 277.5 |
 
-All 4,800 holdout requests returned one valid score per candidate. At N=8, top-1 agreed on 800/800 requests and
-mean nDCG@10 moved from 0.9006 to 0.8992. At N=32, top-1 agreed on 796/800 and mean nDCG@10 rose from 0.7564
-to 0.7582. All four disagreements were on `metatool_which_query_142`, the same pair of tools seen in section 4.11.
-On the five request orders shared with that campaign, all 1,200 five-patch score vectors exactly matched an earlier
-record for the same query, size and order. The five additional orders produced two previously unseen N=32 query-level
-nDCG values. In both cases A and C agreed at the affected round. [Raw holdout runs and settings](../results/graph-tail/holdout.tar.gz)
+All 4,800 holdout requests returned one valid score per candidate. At N=8, top-1 agreed on 800/800 requests and mean
+nDCG@10 moved from 0.9006 to 0.8992. At N=32, top-1 agreed on 796/800 and mean nDCG@10 rose from 0.7564 to 0.7582. All
+four disagreements were on `metatool_which_query_142`, the same pair of tools seen in section 4.11. On the five request
+orders shared with that campaign, all 1,200 five-patch score vectors exactly matched an earlier record for the same
+query, size and order. The five additional orders produced two previously unseen N=32 query-level nDCG values. In both
+cases A and C agreed at the affected round. [Raw holdout runs and settings](../results/graph-tail/holdout.tar.gz)
+
+**Repeat with 0006.** On December 1 the development comparison ran twice more with 0006 in B and C: once with
+`graph6` and the cache capped at 64, as in the first run, and once with `graph7` and no cap, the default of 0006.
+Four patches gave the same N=1 P95 as on November 25 (32.6 ms in both repeats against 32.3 ms). The run without a cap
+measures the published patches: padding off is 0001 to 0006, and padding on adds 0007:
+
+| Candidates | Dev queries | Four patches P95 (ms) | 0001 to 0006 P95 (ms) | with 0007 P95 (ms) | 0007 against 0001 to 0006: P95 (95% CI) | Throughput |
+| ---: | --- | ---: | ---: | ---: | --- | ---: |
+| 1 | MetaTool | 31.4 | 11.8 | 7.4 | -37.0% (-39.6%, -35.0%) | +0.4% |
+| 1 | APIBank | 33.4 | 12.6 | 11.2 | -11.4% (-20.5%, +11.3%) | -3.9% |
+| 8 | MetaTool | 36.4 | 16.4 | 13.3 | -18.9% (-23.5%, -16.4%) | +1.3% |
+| 8 | APIBank | 44.1 | 38.0 | 39.1 | +3.0% (-6.2%, +3.2%) | -4.0% |
+| 32 | MetaTool | 41.3 | 31.9 | 29.9 | -6.2% (-9.5%, -0.9%) | -3.6% |
+| 32 | APIBank | 130.3 | 128.2 | 127.1 | -0.9% (-2.9%, -0.3%) | +0.7% |
+
+0006 changes what the padding is for. With the key fixed, padding off captures the batch shapes that repeat: over both
+domains it cut N=1 P95 by 62.7% against four patches (32.6 to 12.2 ms), close to the 67.2% with padding on, and doubled
+N=1 throughput (+110%). Padding on still shortens the tail at N=1 (-12.1% over both domains, interval -25.5% to -5.9%)
+and at N=8 MetaTool, but not at N=8 APIBank, where the first run found its main effect: there P95 was higher with
+padding in all six sessions (39.0 to 39.4 ms against 37.8 to 38.3 ms), and throughput fell 4.0%. With the cap of 64,
+padding off lost graphs to evictions (section 6) and measured an N=1 P95 of 15.5 ms instead of 12.2, which made padding
+look stronger (-29.1% at N=1). On these repeated requests, padding therefore remains a tail optimization for the 0.6B
+model, at up to 4% of throughput (APIBank at N=1 and 8, MetaTool at N=32); with the 4B model it costs more than it saves
+(section 4.4). Padding changed the top result of `apibank_query_24` at N=8, as in the first run. [Comparison without a
+cap](../results/graph-tail/dev-0006-nocap.json) · [with a cap of 64](../results/graph-tail/dev-0006.json)
+
+A held-out A/B of `graph7` without a cache cap (3 sessions of 5 rounds, four patches, padding off and padding on
+in rotated order, as for the 4B model in section 4.4) confirms this. Against four patches, padding off cut
+N=1 P95 by 49.7% (28.5 to 14.3 ms, interval -53.4% to -46.8%) and raised N=1 throughput by 66.2% and N=8 throughput by
+11.2%. Padding on cut N=1 P95 by another 18.7% (to 11.7 ms, interval -21.6% to -14.9%) at the same N=1 throughput
+(-0.5%), and cost 1.9% of throughput at N=8 and 2.2% at N=32, where its P95 was 1.6% higher (+0.5% to +2.9%).
+[Held-out comparisons](../results/padding-holdout/)
+
+**The published 0001 to 0006.** Two held-out A/Bs check that `graph7` with padding off stands for a build of the
+published 0001 to 0006 (`split6`). Both returned identical scores for every request. In a three-way run with the four
+patches (3 sessions of 5 rounds), `split6` cut N=1 P95 by 56.4% against four patches (27.0 to 11.8 ms, interval
+-59.1% to -54.5%) with 81.5% more N=1 throughput, and its P95 was within 0.4% of `graph7` with padding off at every
+size, each interval including 0. A repeat with only these two builds (4 sessions) gave the same: P95 0.0% at N=1
+(-2.6% to +2.8%), -0.4% at N=8 and +0.1% at N=32, throughput within 0.7%. Both builds ran faster in these sessions
+than in the A/B above (padding off: N=1 P95 11.8 against 14.3 ms), so only comparisons within a run count.
+[Held-out A/Bs](../results/patch-split/)
+
+**Prompts that do not repeat.** In all the A/Bs above, each round resends the requests of the round before, so
+every batch shape recurs and the cache captures it without padding. A last A/B sends each of the 32 candidates of
+every held-out query once, as its own N=1 request: 640 prompts per session, after a warm-up round that sends the dev
+queries the same way (`rerank_bench.py --each-candidate` with `WARMUP_PARTITION=dev`; four patches, `split6` and
+`split7`, 3 sessions). Prompt lengths still coincide by chance, and 0001 to 0006 cut N=1 P95 by 49.6% against four
+patches (28.4 to 14.3 ms) with 86.1% more throughput. 0007 cut it by another 25.1% (to 10.7 ms, interval -30.2% to
+-16.3%) and raised throughput by 2.7%, in each session (P95 13.3 to 14.9 ms without padding, 10.6 to 10.8 ms with
+it); the gain came from APIBank (-28.9%), while MetaTool's -6.3% is within its interval. Padding moved scores by up to
+0.46 in logit space, less than batching moves single candidates in stock (section 3). With the 4B model, 0001 to 0006
+cut the N=1 P95 of these requests by 5.4% against four patches (-10.5% to +0.3%) with 15.3% more throughput, and 0007
+raised it by 3.0% (+0.1% to +6.5%) and cost 6.8% of throughput. Requests of 8 and 32 documents were not measured this
+way. [Requests sent once](../results/patch-split/)
 
 ### 4.13 CUDA Graph padding under concurrent mixed load
 
-The 0.6B server received two independent Poisson request streams on the RTX 5080. The large stream sent
-32 documents per request at a nominal 2 requests/s. The small stream sent eight documents per request at
-30 or 40 requests/s. Each of three sessions used a different arrival seed and measured each build for 75 s per rate. A single client clock
-scheduled both streams, with the same arrival times, queries and candidate lists for every build in a session.
-The three server orders were ABC, BCA and CAB, using the configurations from section 4.12. Each server restarted
-between configurations. Each load point followed an eight-second mixed warm-up and ran until all responses returned.
-[Benchmark runner](../scripts/graph_mixed_ab.sh) · [Load generator](../scripts/graph_mixed_load.py)
+The 0.6B server received two independent Poisson request streams on the RTX 5080. The large stream sent 32 documents per
+request at a nominal 2 requests/s. The small stream sent eight documents per request at 30 or 40 requests/s. Each of
+three sessions used a different arrival seed and measured each build for 75 s per rate. A single client clock scheduled
+both streams, with the same arrival times, queries and candidate lists for every build in a session. The three server
+orders were ABC, BCA and CAB, using the configurations from section 4.12. Each server restarted between configurations.
+Each load point followed an eight-second mixed warm-up and ran until all responses returned. [Benchmark
+runner](../scripts/graph_mixed_ab.sh) · [Load generator](../scripts/graph_mixed_load.py)
 
 Latency starts at the scheduled arrival and ends after the client checks that every candidate has one finite
 score in range. P95 uses successful requests. Completion rate divides their count by the shared observation window
 for both streams, including time spent draining queued requests after the 75-second arrival period.
 
-**Keep padding enabled for a server that also handles isolated requests. For sustained 40/s eight-document traffic
-where 32-document P95 sets the service target, use `LLAMA_RERANK_GRAPH_BUCKETS=0` on the five-patch build.**
-At that load, padding raised large-request P95 from 889 to 924 ms (+4.0%) and lowered small-request P95 from
-233 to 230 ms (−1.3%). Large-request P95 rose in all three sessions, by 2.2%, 6.4% and 1.4%. The complete
-five-patch build at its default still improved P95 over the four-patch baseline in all four comparisons below.
-At the lighter load, the direction of the same-binary padding effect varied by session.
-[Pooled and per-session results](../results/graph-mixed-load/summary.json)
+**Padding does not help under concurrent load.** In this first run at 40/s, padding raised the large-request P95 in all
+three sessions, by 2.2%, 6.4% and 1.4% (pooled 889 to 924 ms, +4.0%), and lowered the small-request P95 from 233 to 230
+ms (-1.3%). The complete five-patch build at its default improved P95 over the four-patch baseline in all four
+comparisons below. At the lighter load, the direction of the same-binary padding effect varied by session. Two repeats
+with 0006 follow: with the cache capped at 64 the sign of the padding effect changed from session to session, and with
+`graph7` and no cap, padding raised the pooled P95 at all four load points. For concurrent traffic, 0001 to 0006 without
+0007 is the better build. [Pooled and per-session results](../results/graph-mixed-load/summary.json)
 
 | N=8 arrivals/s | Documents per request | Four patches P50 / P95 (ms) | Five, padding off P50 / P95 (ms) | Five, padding on P50 / P95 (ms) | Completed requests/s, four / off / on |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -574,12 +753,181 @@ queue drained within 0.31 s after the arrival window. The busiest-load large-req
 from 581 to 1,012 ms over the three schedules. The paired comparisons above hold those arrival times fixed.
 [Raw requests, launch settings and server logs](../results/graph-mixed-load/runs.tar.gz)
 
+**Repeat with 0006.** On December 1 the three sessions ran again with the same arrival schedules and `graph6` (0001 to
+0006 with the padding of 0007 switchable, before the final revision; cache cap 64 as before) in place of the five-patch
+build. All 49,335 measured requests completed without failures. Every configuration was slower than in the first run
+(four patches: P95 10% to 34% higher), so only the comparisons within this run count.
+
+| N=8 arrivals/s | Documents per request | Four patches P50 / P95 (ms) | `graph6`, padding off P50 / P95 (ms) | `graph6`, padding on P50 / P95 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 8 | 43 / 172 | 36 / 151 | 38 / 154 |
+| 30 | 32 | 152 / 523 | 137 / 493 | 140 / 485 |
+| 40 | 8 | 83 / 374 | 63 / 281 | 62 / 288 |
+| 40 | 32 | 232 / 1,121 | 202 / 1,028 | 206 / 952 |
+
+At 40/s, turning padding on changed the 32-document P95 by -5.0%, -3.6% and +6.8% in the three sessions, and the
+8-document P95 by -0.2%, -9.0% and +10.5%; at 30/s the changes ranged from -8.7% to +14.9%. The sign changes from
+session to session, and session and order coincide here: only the third session ran padding on before padding off,
+and it is the only one where padding lost at every point, while in the other two the arm that ran second was faster
+at 7 of 8 points. Three sessions cannot separate this from a position effect; the first run showed no such pattern.
+Pooled, both settings beat four patches at both loads and sizes; in the third session at
+30/s the 32-document P95 with padding (472 ms) was above four patches (445 ms).
+[Pooled and per-session results](../results/graph-mixed-load/summary-0006.json) ·
+[Raw requests and settings](../results/graph-mixed-load/runs-0006.tar.gz)
+
+**Repeat with `graph7`.** The same schedules ran a third time with `graph7` and no cache cap, so that padding off is
+0001 to 0006 and padding on adds 0007. All 49,335 measured requests completed without failures.
+
+| N=8 arrivals/s | Documents per request | Four patches P50 / P95 (ms) | 0001 to 0006 P50 / P95 (ms) | with 0007 P50 / P95 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 8 | 42 / 168 | 35 / 144 | 37 / 161 |
+| 30 | 32 | 152 / 509 | 137 / 471 | 142 / 490 |
+| 40 | 8 | 71 / 332 | 63 / 313 | 75 / 508 |
+| 40 | 32 | 222 / 1,089 | 214 / 1,030 | 242 / 1,069 |
+
+Padding raised the pooled P95 at every point: by 12.1% and 4.1% at 30/s and by 62.5% and 3.8% at 40/s. Session by
+session it was higher in 8 of 12 comparisons, including all three sessions for eight-document requests at 30/s. The
+largest change, +78.5% for eight-document requests at 40/s, comes from the first session, in which padding off also
+lost to four patches. Padding off beat four patches at every pooled point (P95 5% to 14% lower), padding on at three
+of four. [Pooled and per-session results](../results/graph-mixed-load/summary-0006-nocap.json) ·
+[Raw requests and settings](../results/graph-mixed-load/runs-0006-nocap.tar.gz)
+
 ### 4.14 End-to-end tool selection
 
 A Qwen3-8B planner and the 0.6B reranker shared the RTX 5080 on a 32-tool SQLite task. Replacing the stock
-reranker with five patches cut warm-cache end-to-end P95 from 375.6 to 314.3 ms and preserved every generated
+reranker with the five-patch build cut warm-cache end-to-end P95 from 375.6 to 314.3 ms and preserved every generated
 tool call and returned value on 64 paired attempts. The direct planner used less memory and had the lowest median.
 [Agent benchmark, results and reproduction](tool-agent.md#results-on-the-rtx-5080)
+
+### 4.15 Weight and KV cache quantization
+
+**Models.** `convert_hf_to_gguf.py` at b94959a converted the Hugging Face checkpoints of section 3 to F16 GGUF
+files, and `llama-quantize` at b94959a made Q8_0, Q4_K_M and IQ4_XS models from them
+([`scripts/quant_matrix.sh`](../scripts/quant_matrix.sh)). The two 4-bit models use an importance matrix that
+`llama-imatrix` computed on 640 rerank prompts of the dev queries (270 chunks of 512 tokens), and keep the two-row
+rank head `cls.output` at q8_0. The held-out queries share candidate tools with the dev queries, so the importance
+matrix has seen the held-out documents, though not the held-out queries. A Q4_K_M made without the importance matrix,
+with the same q8_0 rank head, shows what the matrix does on the held-out half (edge regression below): with it, the
+logits stay closer to the reference (P95 |Δlogit| at N=32 1.45 against 2.35), but `apibank_query_64` flips
+decisively, which does not happen without it. Part of the closer logits may come from the overlap; this comparison
+cannot separate the overlap from the general benefit of an importance matrix. The manifests hold every command and
+the SHA256 of every input and output. [Manifests and quantize logs](../results/quant/models/)
+
+**Protocol.** Each configuration ran `ab_holdout.sh` with stock and the patched server (2 sessions of 5 rounds), in
+two passes in opposite configuration order, so each server and configuration has 20 rounds of the 20 held-out
+queries at N = 1, 8 and 32. Accuracy compares each configuration with F16 weights and an F16 KV cache (0.6B) or with
+Q8_0 weights (4B), on the same server. Scores did not change between the two passes (largest logit difference 0 for
+the references of both servers), so the differences below are reproducible for these request orders. Batching
+still moves a reference's own scores between rounds, by up to 0.18 logit (F16), 0.67 (Q8_0 weights) and 0.34 (4B) at
+N=32 on the patched server, which is the noise floor of the logit columns. A top-1 flip is
+decisive when the reference ranks its own top-1 at least 0.5 logit above the new top-1. The patched server of
+sections 4.15 and 4.16 is `graph6`: 0001 to 0006 with the padding of 0007 on, before the final revision of the
+startup guard and of the 0006 cache cap; section 6 checks that the revision does not change these runs.
+
+Patched server, against the reference of its model size:
+
+| Model | Weights | KV cache | Top-1 N=8 / N=32 | Decisive flips N=8 / N=32 | Max \|Δlogit\| N=32 | Kendall τ_b N=32 | nDCG@10 change N=32 | N=32 documents/s | N=32 P95 (ms) |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0.6B | F16 | F16 | reference | | | | | 400 | 138.0 |
+| 0.6B | Q8_0 | F16 | 0.95 / 1.00 | 0 / 0 | 0.63 | 0.955 | +0.0020 | 426 | 127.7 |
+| 0.6B | Q4_K_M | F16 | 0.90 / 0.95 | 1 / 1 | 3.89 | 0.799 | +0.0075 | 402 | 135.6 |
+| 0.6B | IQ4_XS | F16 | 0.90 / 0.95 | 1 / 1 | 4.24 | 0.792 | +0.0284 | 416 | 132.9 |
+| 0.6B | Q8_0 | q8_0 | 0.95 / 1.00 | 0 / 0 | 1.15 | 0.942 | +0.0025 | 375 | 148.0 |
+| 0.6B | Q8_0 | q4_0 | 0.30 / 0.20 | 14 / 15 | 15.96 | 0.174 | -0.2944 | 387 | 139.2 |
+| 0.6B | Q4_K_M | q8_0 | 0.90 / 0.95 | 1 / 1 | 3.69 | 0.806 | +0.0072 | 355 | 152.0 |
+| 4B | Q8_0 | F16 | reference | | | | | 108 | 522.4 |
+| 4B | Q4_K_M | F16 | 0.95 / 1.00 | 1 / 0 | 2.60 | 0.848 | +0.0002 | 99 | 560.3 |
+| 4B | Q4_K_M | q8_0 | 0.95 / 1.00 | 1 / 0 | 2.63 | 0.852 | -0.0002 | 95 | 586.8 |
+
+- **Q8_0 weights keep the F16 ranking.** No decisive flip. The one top-1 change, `metatool_which_query_80` at N=8, is
+  a near tie in F16 (0.41 logit) that every quantized 0.6B model flips.
+- **4-bit weights made with the dev importance matrix change one decisive top-1.** Q4_K_M and IQ4_XS both move
+  `apibank_query_64` to another tool (F16 margin 0.69 to 0.92 logit), and the 4B Q4_K_M flips the same query at N=8
+  (Q8_0 margin 0.50). A 0.6B Q4_K_M without the importance matrix keeps that top-1 (edge regression below); the 4B
+  model has no such control. Logits move by
+  up to 4.2, and Kendall τ_b drops to about 0.8 (0.6B) and 0.85 (4B), while nDCG@10 does not fall. The edge checks
+  (no decisive flip) fail these models. Stock gives the same picture: Q4_K_M flips `apibank_query_64` at N=8 there
+  too.
+- **A q8_0 KV cache alone keeps the ranking.** Compared with the same weights and an F16 cache, it changes no top-1
+  at N=8 or 32 on the patched server, for Q8_0 and Q4_K_M weights and for the 4B model, and moves logits by at most
+  1.1. On stock it flips one near tie (0.03 logit).
+- **A q4_0 KV cache breaks the ranking of this model,** on both servers: top-1 agreement 0.20 at N=32, decisive
+  flips on 15 (patched) and 16 (stock) of 20 queries, logits moved by up to 16 (patched) and 15 (stock), and by 12
+  to 15 already at N=1. llama.cpp applies its Hadamard rotation to
+  quantized K and V by default, so the failure happens with the rotation on. We did not look for the cause.
+- **4-bit weights save memory, not time.** Batched prefill on this GPU is compute-bound: the patched server's N=32
+  throughput is 426 documents/s with Q8_0, 402 with Q4_K_M, 416 with IQ4_XS and 400 with F16; the 4B model gives 108
+  (Q8_0) and 99 (Q4_K_M). Q4_K_M weights take 372 MiB on the GPU instead of 604 MiB (section 4.16).
+- **The patches keep their gains with every format.** Against stock in the same sessions, the patched server cut
+  N=32 P95 by 36% to 38% (0.6B) and 29% to 32% (4B), and raised N=32 throughput by 80% to 87% (0.6B) and 70% to 72%
+  (4B).
+
+The configurations ran one after another, so comparisons between them cross sessions; the two passes in opposite
+order balance slow drift. [Pooled comparisons, settings and the raw runs](../results/quant/matrix/)
+
+**What a quantized KV cache costs on CUDA.** A q8_0 cache needs 1,904 MiB instead of 3,584 MiB for 32,768 cells, and
+the N=32 P95 rose 16% pooled over the two passes (127.7 to 148.0 ms; 12% and 23% in the two passes, 10% in the
+power window of section 4.16). The masked-block skipping of 0003 stays active: the scan kernel ran 1,400
+times with either cache, and the FA kernel reads K and V converted to F16. An Nsight Systems trace of one held-out
+N=32 round (`--cuda-graph-trace=node`) shows where the time goes:
+
+| Kernel time in one N=32 round | F16 KV | q8_0 KV |
+| --- | ---: | ---: |
+| All kernels | 1,133.8 ms | 1,257.4 ms (+10.9%) |
+| Writing K and V into the cache | 16.5 ms (`k_set_rows`, V only) | 136.0 ms (`k_set_rows_quant`, K and V) |
+| RMS norm and RoPE of Q and K | 169.1 ms (K written to the F16 cache by the fused kernel) | 161.5 ms |
+| Hadamard rotation (`fwht_cuda`) | | 40.0 ms |
+| Converting the cache to F16 for FA | | 7.7 ms |
+| FA kernel | 226.3 ms | 214.3 ms |
+| Masked-block scan (0003) | 18.1 ms | 22.9 ms |
+
+With an F16 cache, the fused RMS norm and RoPE kernel writes K straight into the cache. With a q8_0 cache it writes
+F32, and a separate kernel quantizes K and V into the cache; that write and the rotation make up most of the extra
+time. [Kernel tables](../results/quant/nsys/)
+
+**Edge regression.** `scripts/edge_regression.sh` checked the local models against the ggml-org Q8_0 file of
+section 3 (3 rounds, holdout):
+
+| Configuration | Server | Result | Top-1 N=8 / N=32 | Decisive flips | Max \|Δscore\| | P95 \|Δlogit\| N=32 | Kendall τ_b N=32 |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| local Q8_0 | stock | pass | 1.00 / 1.00 | 0 | 0.0000 | 0.00 | 1.000 |
+| local Q8_0 | patched | pass | 1.00 / 1.00 | 0 | 0.2075 | 0.21 | 0.961 |
+| Q4_K_M with importance matrix | stock | fail | 0.95 / 1.00 | 1 | 0.5920 | 1.45 | 0.814 |
+| Q4_K_M without importance matrix | stock | pass | 1.00 / 1.00 | 0 | 0.5317 | 2.35 | 0.805 |
+| Q4_K_M without importance matrix, default q4_K rank head | stock | pass | 1.00 / 1.00 | 0 | 0.5438 | 2.51 | 0.805 |
+| local 4B Q8_0 against the 4B of section 4.4 | stock | pass | 1.00 / 1.00 | 0 | 0.0221 | 0.15 | 0.974 |
+
+The local Q8_0 file gives scores identical to ggml-org's on stock. The importance-matrix Q4_K_M and the control with the
+default q4_K rank head ran again in a second edge regression with identical results. The rank head type barely matters:
+the two models without an importance matrix differ only in it and rank alike. [Edge summaries and
+runs](../results/edge/)
+
+### 4.16 Power, energy and memory
+
+`scripts/power_window.sh` measured each configuration in one window: 15 s idle, then 25 s of held-out N=32 requests sent
+one at a time, with `nvidia-smi` board power every 100 ms. Energy per document is the mean board power under load
+divided by documents per second, idle power included. Idle power ranged from 23.7 to 46.5 W between windows, so the
+energy above idle is not comparable between them. `nvidia-smi` power is accurate to about ±5 W, and each configuration
+ran one window, so differences of a few percent are not resolved. GPU memory is the process's own buffers in llama.cpp's
+memory table at exit (`self`: model, KV cache and compute buffers). It leaves out about 1.4 GiB on the device that
+llama.cpp does not attribute to these buffers (`unaccounted`, mostly the CUDA context and library workspaces).
+
+| Configuration | Requests/s | Board power | Energy per document | N=32 P95 | KV cache | Model on GPU | GPU memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.6B Q8_0, stock | 6.94 | 232.8 W | 1,048 mJ | 224.1 ms | 3,584 MiB | 604 MiB | 4,423 MiB |
+| 0.6B Q8_0, patched | 13.47 | 251.9 W | 584 mJ | 127.2 ms | 3,584 MiB | 604 MiB | 4,427 MiB |
+| 0.6B Q8_0, q8_0 KV, patched | 11.98 | 246.0 W | 642 mJ | 139.6 ms | 1,904 MiB | 604 MiB | 2,837 MiB |
+| 0.6B Q4_K_M, patched | 12.89 | 248.0 W | 601 mJ | 130.7 ms | 3,584 MiB | 372 MiB | 4,196 MiB |
+| 4B Q8_0, stock | 1.98 | 317.0 W | 4,991 mJ | 742.1 ms | 4,608 MiB | 4,076 MiB | 9,123 MiB |
+| 4B Q8_0, patched | 3.44 | 333.5 W | 3,030 mJ | 500.9 ms | 4,608 MiB | 4,076 MiB | 9,130 MiB |
+
+The patches cut energy per document by 44% (0.6B) and 39% (4B). The patched server evaluates about 40% fewer prompt
+tokens for the same N=32 requests (section 4.1) and runs faster kernels, so it finishes them in a little more than half
+the time. Board power under load was 8% and 5% higher; for the 0.6B model that is 19 W, less than the 22 W by which idle
+power differed between those two windows. A q8_0 KV cache saved 1,590 MiB of GPU memory and cost 11% of the request
+rate; Q4_K_M weights saved 231 MiB. The 32,768-cell KV cache is the largest item for the 0.6B model, so `-c` is the main
+lever on its memory. Peak resident host memory was 968 MiB (0.6B Q8_0; 923 MiB with Q4_K_M) and 4,440 MiB (4B), most of
+it the memory-mapped model file. [Power windows and settings](../results/power/)
 
 ## 5. Design notes
 
@@ -623,23 +971,53 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   by the new cases: ending every CUDA block one K/V unit early, shortening the order after the hole by one block,
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
-- **Server tests.** The 12 new tests in `test_rerank.py` pass on the patched build. On stock the 4 tests that expect
-  sharing fail on the token counts, as they should, and the others pass. They load Qwen3-Reranker-0.6B, so they are
-  marked `slow`; upstream's other rerank tests use a non-causal model, which never shares. During development a
-  temporary assertion required every finished rerank task's sequence to span exactly the positions of its prompt;
-  it held through the tests, the benchmark load and the mixed load.
+- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on the patched build. On stock the 4
+  tests that expect sharing fail on the token counts, as they should, and the others pass. They load
+  Qwen3-Reranker-0.6B, so they are marked `slow`; upstream's other rerank tests use a non-causal model, which never
+  shares. During development a temporary assertion required every finished rerank task's sequence to span exactly the
+  positions of its prompt; it held through the tests, the benchmark load and the mixed load.
 - **Scores.** Sharing changes how sequences are batched, which changes rounding (`results/tests/score-batching.txt`).
   Sent together instead of one at a time, the 32 documents of a request move by up to 0.62 in logit space in stock
   and by up to 0.77 with the patches, with nearly the same distribution (P95 0.25 and 0.23). The largest change, on
   `apibank_query_64/apibank_tool_14`, is a candidate that stock itself moves by 0.955 without flash attention and by
   0.545 on the CPU. With one slot (no sharing) 0002's scores are bit-identical to requests of one document.
-- **CUDA Graph bucketing (0005).** All 12 `test_rerank.py` server tests pass on `0001` to `0005`
-  (`results/tests/server-tests-graph.txt`). In the held-out
-  A/B (`results/cuda-graph/`), `all` and `graph` both evaluate exactly 550,964 prompt tokens per session, confirming
-  that dummy pad tokens are cleared after each decode and excluded from prompt metrics. `top-1` agreement against
-  `stock` is 100% at N=1, N=8, and N=32 (`dNDCG@10 = +0.0002` at N=32; N=1 `max|ds| = 0.0041`, `metatool` `0.0000`).
-  Capturing 6 distinct buckets adds +14 MiB of GPU VRAM (~2.3 MiB per bucket), and `GGML_CUDA_GRAPH_CACHE_SIZE=4`
-  bounds the delta back to +6 MiB via LRU eviction.
+- **CUDA Graph cache and padding (0005 to 0007).** These tests start servers with verbose logging. The tests that count
+  graphs also set `GGML_CUDA_GRAPH_DEBUG=1` and read the server log from the first request on, which leaves out the
+  warm-up graph; the others read the whole log, including the startup `rerank graph buckets` line. All of them run the
+  server on one CUDA device, since each device keeps a graph cache of its own. The test of 0005 sends four prompts of
+  105, 175, 235 and 335 tokens in turn, three times: each shape is captured exactly once, no warmup is reset, and the
+  three rounds give identical scores. The test of 0006 allows two cached graphs and sends each prompt three times in a
+  row, twice: each shape has exactly one cache key, which is evicted, created again and captured again in the second
+  pass, with no warmup reset and unchanged scores. The tests of 0007: with padding off and on, the same requests
+  evaluate and count the same prompt tokens and give scores equal within the batching tolerance, and every padded decode
+  leaves no position in the pad sequence and no output flag for llama to override. Three requests of each of the four
+  prompts pad to the buckets 128, 192, 256 and 384, capture exactly one graph per bucket, never reset a warmup, and give
+  identical scores. A padded batch that finds no KV slot (768 cells, a 767-token prompt in batches of 400) is decoded
+  again without padding and scores exactly like a server without padding. The guard reports the expected reason with all
+  layers on the GPU, with no layer on the GPU, with `--device none`, with `GGML_CUDA_DISABLE_GRAPHS` and with a split KV
+  cache. The cache tests skip on builds without a CUDA device with CUDA graphs; a test that needs padding fails, not
+  skips, on a server that lists a CUDA device with CUDA graphs and does not pad. Of the tests of 0001, 0002 and 0005 to
+  0007, 13 pass on 0001 to 0005, 14 on 0001 to 0006 and 22 on 0001 to 0007. On a CPU-only build of 0001 to 0007 the five
+  guard tests and the first case of the tokenizer test pass, and the five tests that need CUDA graphs skip. As negative
+  controls, the four-patch build fails all 10 CUDA Graph tests, and 0001 to 0005 fails the test of 0006 because each
+  shape there has two keys, the second from `graph_optimize` (8 keys for 4 shapes;
+  `results/tests/server-tests-{0005,0006,0007,0007-cpu,0004-negative,0005-negative}.txt`). Before the guard existed, all
+  12 tests of 0001 and 0002 passed on the recorded five-patch binary (`results/tests/server-tests-graph.txt`). In the
+  held-out A/B (`results/cuda-graph/`), `all` and `graph` both evaluate exactly 550,964 prompt tokens per session, and
+  `top-1` agreement against `stock` is 100% at N=1, N=8, and N=32 (`dNDCG@10 = +0.0002` at N=32; N=1 `max|ds| = 0.0041`,
+  `metatool` `0.0000`). Capturing 6 distinct buckets adds +14 MiB of GPU VRAM (~2.3 MiB per bucket), and
+  `GGML_CUDA_GRAPH_CACHE_SIZE=4` bounds the delta back to +6 MiB by evicting uncaptured entries first, then the least
+  recently used.
+- **The published patches and the measured builds.** Sections 4.15, 4.16 and the held-out 4B A/B of section 4.4 ran
+  `graph6`, which differs from the published 0001 to 0007 in the startup guard and in the default cache cap (64 instead
+  of none). Their configurations offload everything with a unified KV cache, where the published guard enables padding,
+  as the guard test above shows. With debug logging, `graph7` created 36 cache entries (29 captured graphs) over three
+  held-out rounds at N = 1, 8 and 32, for the 0.6B and the 4B model alike, and evicted none, so `graph6`'s cap never
+  applied with padding on. Without padding the same rounds need 84 entries (68 captured), and the dev rounds of section
+  4.12 need 116: with no cap all 116 stayed cached and 91 were captured, against 59 captures and 196 evictions under a
+  cap of 64. The `graph` runs of sections 4.11 to 4.13 and all `graph6` runs, including the held-out 4B A/B of section
+  4.4, had a cap of 64; the `graph7`, `split6` and `split7` runs of sections 4.4, 4.12 and 4.13 had none. [Key
+  counts](../results/graph-key/)
 - **Other GPUs.** During development the FA translation units compiled without warnings for sm_75, sm_80, sm_89 and
   sm_90; they were not run there. HIP and MUSA compile the same files with `find_masked` always false and were not
   built.
@@ -668,14 +1046,32 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   the FA op.
 - The 0004 rule (`n_kv <= 2 * n_q`) comes from three context lengths on one GPU. Stream-k is unbalanced on other
   architectures too; dividing it by visible work would replace the rule.
-- 0005 eliminates the CUDA launch and WDDM dispatch bubble on bucketed rerank shapes, cutting 0.6B N=1 P95 by 61.0%
-  to 11.3 ms and N=8 `metatool` P95 by 50.9% to 17.0 ms (both below the P95 of vLLM APC-ON's runs from earlier
-  sessions, section 4.11). On N=32 `apibank`, the remaining gap against default vLLM (122.5 vs 41.4 ms, also across
-  sessions) comes from the benchmark resending each request unchanged in later rounds, where vLLM's prefix cache
-  reuses the whole prompt. On cold unseen N=32 `apibank` requests `all` is faster than vLLM (section 4.10). Requests
-  that spill past one `-ub 2048` ubatch also evaluate the prefix again (second point of this section). Matching vLLM
-  on exact repeats would require keeping each request's whole-prompt KV across requests, which llama.cpp's server
-  does not do for rerank tasks.
+- The five-patch build (cache and padding) eliminates the CUDA launch and WDDM dispatch bubble on bucketed rerank
+  shapes, cutting 0.6B N=1 P95 by 61.0% to 11.3 ms and N=8 `metatool` P95 by 50.9% to 17.0 ms (both below the P95 of
+  vLLM APC-ON's runs from earlier sessions, section 4.11). On N=32 `apibank`, the remaining gap against default vLLM
+  (122.5 vs 41.4 ms, also across sessions) comes from the benchmark resending each request unchanged in later rounds,
+  where vLLM's prefix cache reuses the whole prompt. On cold unseen N=32 `apibank` requests `all` is faster than vLLM
+  (section 4.10). Requests that spill past one `-ub 2048` ubatch also evaluate the prefix again (second point of this
+  section). Matching vLLM on exact repeats would require keeping each request's whole-prompt KV across requests, which
+  llama.cpp's server does not do for rerank tasks.
+- The 0007 guard decides from the configuration at startup. It does not detect GPUs older than Volta or
+  `GGML_CUDA_POOL_DEBUG`, under which ggml-cuda captures no graphs while the server still pads; a default device list
+  that mixes CUDA with another GPU backend such as Vulkan (without `--device`, only RPC servers are detected); or the
+  multi-GPU split modes `row` and `tensor`, which were not tested. When a padded decode finds no KV slot, the server
+  first clears the cached prompts of idle slots, as for any failed decode, and then retries without padding; the
+  unpadded decode alone might have fit without clearing them.
+- The padding of 0007 is a tail optimization for single-document requests on a small model. Against 0001 to 0006, it
+  shortened the 0.6B N=1 P95 by 19% on repeated held-out requests (12% on dev), by 25% on prompts sent once, and by 19%
+  at N=8 MetaTool on dev. It cost about 2% of throughput at N=8 and 32 on held-out queries, raised the pooled P95 under
+  concurrent mixed load at every load point, raised the 4B N=8 P95 by 9.6% on held-out queries and cost the 4B model 7%
+  of throughput on prompts sent once (sections 4.4, 4.12 and 4.13), so it is an optional patch. The comparisons at N=8
+  and 32 and under mixed load repeated the requests of 20 queries; with documents that never repeat, the cache alone
+  captures fewer batch shapes, which was measured only at N=1. A rule that pads only where it pays, for example
+  sequential single-document requests on a small model, would need a selection on dev and a held-out confirmation.
+- Quantization, power and memory were measured with one workload on one GPU. The Apple Silicon steps in
+  [edge.md](edge.md#apple-silicon) are scripted but were not run for this report. Power is board power from
+  `nvidia-smi` in one 25-second window per configuration. The importance matrix of the 4-bit models came from dev
+  prompts whose candidate tools also appear in the held-out half (section 4.15).
 - Hardware-counter profiling of the FA kernels with Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) is blocked in
   this WSL2 environment by `ERR_NVGPUCTRPERM` until "Allow access to the GPU performance counter to all users" is
   enabled in the Windows NVIDIA Control Panel and WSL2 is restarted. `MODE=nsys` supplies the per-kernel timing
@@ -694,10 +1090,19 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 | 4.8 FA kernel | `scripts/fa_kernel_ab.sh` | `results/kernel/` |
 | 4.9 prefill | `scripts/prefill_bench.sh` | `results/prefill/` |
 | 4.10 Nsight 0.6B timeline and FA kernel breakdown | `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py`, `scripts/ncu_fa.sh` | `results/profile/` |
-| 4.11 shape-bucketed CUDA Graph (0005) | `scripts/ab_holdout.sh` | `results/cuda-graph/` |
-| 4.12 padding off/on and confirmation | `bash scripts/graph_tail_ab.sh`, `python3 scripts/graph_tail_summary.py` | `results/graph-tail/` |
+| 4.11 shape-bucketed CUDA Graph (five patches) | `scripts/ab_holdout.sh` | `results/cuda-graph/` |
+| 4.12 padding off/on and confirmation; 4.4 4B development comparison | `bash scripts/graph_tail_ab.sh` (the 0006 repeats without a cap and the 4B run with `GGML_CUDA_GRAPH_CACHE_SIZE=0`, the 4B run with `MODEL`), `python3 scripts/graph_tail_summary.py` | `results/graph-tail/` |
 | 4.13 concurrent mixed load with padding off/on | `bash scripts/graph_mixed_ab.sh`, `python3 scripts/graph_mixed_summary.py` | `results/graph-mixed-load/` |
 | 4.14 end-to-end tool selection | `bash scripts/tool_agent_ab.sh`, `python3 scripts/tool_agent_summary.py` | [tool-agent traces and summaries](../results/tool-agent/) |
+| 4.4 4B with the CUDA Graph patches | `scripts/ab_holdout.sh` with `MODEL` | `results/cuda-graph-4b/` |
+| 4.4 and 4.12 held-out padding off/on | `SESSIONS=3 scripts/ab_holdout.sh` with `all`, `graph7` (no cache cap) and a wrapper that runs `graph7` with `LLAMA_RERANK_GRAPH_BUCKETS=0`, then `scripts/ab_compare.py` for off against on | `results/padding-holdout/` |
+| 4.12 published 0001 to 0006 against `graph7` without padding; 2.7, 4.4 and 4.12 prompts sent once | `scripts/ab_holdout.sh` (prompts sent once: `SESSIONS=3 ROUNDS=1 SIZES=1 WARMUP_PARTITION=dev BENCH_ARGS=--each-candidate`), `scripts/ab_compare.py` | `results/patch-split/` |
+| 2.6 and 6 CUDA graph cache keys | `scripts/bench_server.sh` with `GGML_CUDA_GRAPH_DEBUG=1` and `-lv 5` in `SERVER_ARGS`, `scripts/graph_cache_keys.py` | `results/graph-key/` |
+| 4.15 quantization matrix | `scripts/quant_matrix.sh quantize`, then `run` twice (the second with `REVERSE=1`), `scripts/pool_runs.py`, `scripts/quant_compare.py`, `scripts/ab_compare.py` | `results/quant/` |
+| 4.15 KV cache kernel tables | `nsys profile -t cuda --cuda-graph-trace=node` around one held-out N=32 round, `nsys stats --report cuda_gpu_kern_sum` | `results/quant/nsys/` |
+| 4.15 edge regression | `scripts/edge_regression.sh` | `results/edge/` |
+| 4.16 power, energy and memory | `scripts/power_window.sh` | `results/power/` |
+| 6 server tests | `scripts/server_tests.sh NAME SERVER 'shared_prefix or tokenize_query_once or graph'`; the CPU and negative-control expressions are in the first line of each summary | `results/tests/` |
 | Standalone 0001 under KV cache pressure on `4663f9c` | `bash scripts/prefix_capacity_ab.sh`, `python3 scripts/prefix_capacity_summary.py` | [paired requests, server logs and replay instructions](../results/prefix-capacity/) |
 
 `python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-holdout/runs/all.jsonl` recomputes

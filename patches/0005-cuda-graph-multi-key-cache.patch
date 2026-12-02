@@ -1,6 +1,8 @@
+diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
+index 053ed60..9b7fa6f 100644
 --- a/ggml/src/ggml-cuda/common.cuh
 +++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1405,15 +1405,15 @@
+@@ -1405,15 +1405,15 @@ struct ggml_backend_cuda_context {
      int curr_stream_no = 0;
  
  #ifdef USE_CUDA_GRAPH
@@ -8,7 +10,7 @@
 -    // when the computation is split across CPU/GPU (e.g., with --n-cpu-moe)
 -    std::unordered_map<const void *, std::unique_ptr<ggml_cuda_graph>> cuda_graphs;
 +    // Map from structural graph key (first_node_ptr + topology/shape/data hash) to cuda_graph.
-+    // Allows multiple shapes/buckets and CPU/GPU split subgraphs to stay cached without warmup resets.
++    // Allows multiple batch shapes and CPU/GPU split subgraphs to stay cached without warmup resets.
 +    std::unordered_map<uint64_t, std::unique_ptr<ggml_cuda_graph>> cuda_graphs;
  
      int64_t next_graph_eviction_time = 0;
@@ -20,9 +22,11 @@
  
      // Check if any CUDA graph is enabled for this context (used by kernels that need to know
      // if graphs are in use without having access to the specific graph key)
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index a2db28a..fe65dff 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -869,18 +869,28 @@
+@@ -869,18 +869,30 @@ ggml_backend_cuda_context::ggml_backend_cuda_context(int device) :
  }
  
  #ifdef USE_CUDA_GRAPH
@@ -30,6 +34,8 @@
 -    // Give all cached graphs 10s to be reused after an idle period, without updating each graph.
 -    if (!cuda_graphs.empty() && time_now - last_graph_use_time >= 10'000'000) {
 -        next_graph_eviction_time = time_now + 10'000'000;
++static bool ggml_cuda_graph_debug_enabled(); // defined with the other CUDA graph helpers below
++
 +static size_t ggml_cuda_graph_max_cached() {
 +    static const size_t max_cached = [] {
 +        const char * env = getenv("GGML_CUDA_GRAPH_CACHE_SIZE");
@@ -58,7 +64,7 @@
                  it = cuda_graphs.erase(it);
              } else {
                  ++it;
-@@ -888,9 +898,24 @@
+@@ -888,9 +900,32 @@ ggml_cuda_graph * ggml_backend_cuda_context::cuda_graph(const void * first_node_
          }
      }
  
@@ -79,13 +85,21 @@
 +                    victim = cur;
 +                }
 +            }
++            if (ggml_cuda_graph_debug_enabled()) {
++                GGML_LOG_DEBUG("%s: evicting CUDA graph key=%016llx (%s), %zu cached, max %zu\n", __func__,
++                    (unsigned long long) victim->first, victim->second->instances.empty() ? "uncaptured" : "captured",
++                    cuda_graphs.size(), max_cached);
++            }
 +            cuda_graphs.erase(victim);
 +        }
 +        it = cuda_graphs.emplace(graph_key, std::make_unique<ggml_cuda_graph>()).first;
++        if (ggml_cuda_graph_debug_enabled()) {
++            GGML_LOG_DEBUG("%s: new CUDA graph key=%016llx, %zu cached\n", __func__, (unsigned long long) graph_key, cuda_graphs.size());
++        }
      }
      it->second->last_used_time = time_now;
      return it->second.get();
-@@ -3342,14 +3367,38 @@
+@@ -3342,14 +3377,38 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
      return use_cuda_graph;
  }
  
@@ -128,7 +142,7 @@
      ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
  
      if (cgraph->uid != 0 &&
-@@ -3382,6 +3431,19 @@
+@@ -3382,6 +3441,19 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
          }
  
          if (res || memcmp(&graph->node_props[i], &prop, sizeof(prop)) != 0) {
@@ -148,7 +162,7 @@
              graph->node_props[i] = prop;
              res = true;
          }
-@@ -5309,7 +5371,7 @@
+@@ -5309,7 +5381,7 @@ static int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph
      return 0;
  }
  
@@ -157,7 +171,7 @@
      bool graph_evaluated_or_captured = false;
  
      // flag used to determine whether it is an integrated_gpu
-@@ -5539,7 +5601,7 @@
+@@ -5539,7 +5611,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
  }
  
  #ifdef USE_CUDA_GRAPH
@@ -166,7 +180,7 @@
      ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
  
      if (graph->instances.empty()) {
-@@ -5562,7 +5624,7 @@
+@@ -5562,7 +5634,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
  
      bool use_cuda_graph             = false;
      bool cuda_graph_update_required = false;
@@ -175,7 +189,7 @@
  
  #ifdef USE_CUDA_GRAPH
      graph_key = ggml_cuda_graph_get_key(cgraph);
-@@ -5575,7 +5637,7 @@
+@@ -5575,7 +5647,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
          const bool graph_reused     = cgraph->uid != 0 && cgraph->uid == graph->uid;
          const bool graph_compatible = graph_reused || ggml_cuda_graph_check_compability(cgraph);
          if (graph_compatible) {
@@ -184,7 +198,7 @@
  
              if (!graph->warmup_complete) {
                  // Warmup: need at least 2 calls with no property change on the 2nd call
-@@ -5799,7 +5861,7 @@
+@@ -5799,7 +5871,7 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
      }
  
  #ifdef USE_CUDA_GRAPH
@@ -193,121 +207,94 @@
      const bool use_cuda_graph = ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
  #else
      const bool use_cuda_graph = false;
---- a/common/common.cpp
-+++ b/common/common.cpp
-@@ -1324,6 +1324,11 @@
-         cparams.n_seq_max  *= 2;
-     }
+diff --git a/tools/server/tests/unit/test_rerank.py b/tools/server/tests/unit/test_rerank.py
+index 9917717..5830380 100644
+--- a/tools/server/tests/unit/test_rerank.py
++++ b/tools/server/tests/unit/test_rerank.py
+@@ -1,5 +1,7 @@
+ import math
+ import os
++import re
++import time
+ import pytest
+ from utils import *
  
-+    if (cparams.embeddings && cparams.kv_unified && cparams.pooling_type == LLAMA_POOLING_TYPE_RANK &&
-+            cparams.n_seq_max < llama_max_parallel_sequences()) {
-+        cparams.n_seq_max = std::max(cparams.n_seq_max, (uint32_t) params.n_parallel + 1);
-+    }
+@@ -325,3 +327,78 @@ def test_rerank_tokenize_query_once(query, documents):
+     separate = [rerank(server, query, [doc]) for doc in documents]
+     assert n_prompt == sum(n for _, n in separate)
+     assert scores == [s[0] for s, _ in separate]
 +
-     // embeddings need the whole batch in one ubatch, so n_batch must not be larger than n_ubatch
-     // (server.cpp does this check for --embedding, but before the model is loaded)
-     if (cparams.embeddings && cparams.n_batch > cparams.n_ubatch) {
---- a/tools/server/server-context.cpp
-+++ b/tools/server/server-context.cpp
-@@ -3646,16 +3646,60 @@
-             ids.erase(std::remove_if(ids.begin(), ids.end(), [&](int32_t id) { return !slots[id].is_processing(); }), ids.end());
-         }
- 
-+        auto rerank_pad_bucket = [&](int32_t off, int32_t n_tokens, int32_t n_batch_cur) -> int32_t {
-+            static const bool enabled = [] {
-+                const char * env = getenv("LLAMA_RERANK_GRAPH_BUCKETS");
-+                return env == nullptr || atoi(env) != 0;
-+            }();
-+            if (!enabled || n_tokens <= 0 || n_tokens >= n_batch_cur) {
-+                return n_tokens;
-+            }
-+            if (!llama_get_causal_attn(ctx_tgt) || llama_get_memory(ctx_tgt) == nullptr || !params_base.kv_unified ||
-+                    llama_model_is_recurrent(model_tgt) || llama_model_is_hybrid(model_tgt) || n_swa != 0 || ctx_dft != nullptr ||
-+                    llama_pooling_type(ctx_tgt) != LLAMA_POOLING_TYPE_RANK || batch.has_embd() ||
-+                    (uint32_t) slots.size() >= llama_n_seq_max(ctx_tgt)) {
-+                return n_tokens;
-+            }
-+            for (int32_t i = off; i < off + n_tokens; ++i) {
-+                const int32_t sid = batch.tokens[i].id_slot;
-+                if (sid < 0 || sid >= (int32_t) slots.size() || !slots[sid].task ||
-+                        slots[sid].task->type != SERVER_TASK_TYPE_RERANK || slots[sid].alora_invocation_start >= 0) {
-+                    return n_tokens;
-+                }
-+            }
-+            static constexpr int32_t k_buckets[] = { 128, 192, 256, 384, 512, 768, 1024, 1536, 2048 };
-+            for (int32_t b : k_buckets) {
-+                if (b >= n_tokens && b <= n_batch_cur && b <= batch.n_tokens_alloc) {
-+                    return b;
-+                }
-+            }
-+            return n_tokens;
-+        };
 +
-         int32_t off_next = 0;
-         int32_t n_batch = llama_n_batch(ctx_tgt);
-+        bool allow_pad = true;
-         for (int32_t off = 0; off < batch.size(); off = off_next) {
-             const int32_t n_tokens = std::min(n_batch, batch.size() - off);
-+            int32_t pad_seq_id = -1;
-             try {
-                 scoped_timer t(t_decode, n_decode);
-                 // TODO @ngxson : maybe handle n_batch == 1 here instead of inside decode()
- 
-                 batch.render(off, n_tokens);
-+                if (allow_pad) {
-+                    const int32_t n_bucket = rerank_pad_bucket(off, n_tokens, n_batch);
-+                    if (n_bucket > n_tokens) {
-+                        pad_seq_id = (int32_t) slots.size();
-+                        for (int32_t p = 0; p < n_bucket - n_tokens; ++p) {
-+                            batch.view.add(0, p, pad_seq_id, false);
-+                        }
-+                    }
-+                }
-                 bool ok = decode(n_batch, off);
-+                if (pad_seq_id >= 0) {
-+                    llama_memory_seq_rm(llama_get_memory(ctx_tgt), pad_seq_id, -1, -1);
-+                }
- #ifdef DEBUG_TIMINGS
-                 llama_synchronize(ctx_tgt);
- #endif
-@@ -3666,11 +3710,20 @@
- 
-                     // on successful decode, restore the original batch size
-                     n_batch = llama_n_batch(ctx_tgt);
-+                    allow_pad = true;
-                 } else {
-+                    if (pad_seq_id >= 0) {
-+                        // retry without padding first under KV cache pressure
-+                        allow_pad = false;
-+                        n_batch = llama_n_batch(ctx_tgt);
-+                    }
-                     // try again with the updated n_batch
-                     continue;
-                 }
-             } catch (const std::exception & e) {
-+                if (pad_seq_id >= 0) {
-+                    llama_memory_seq_rm(llama_get_memory(ctx_tgt), pad_seq_id, -1, -1);
-+                }
-                 SRV_ERR("decode() failed: %s\n", e.what());
-                 abort_all_slots("decode() failed: " + std::string(e.what()));
-                 break; // stop any further processing
-@@ -4719,8 +4772,8 @@
-         }
- 
-         bool has_output = false;
--        for (int i = off; i < off + batch.view.size(); ++i) {
--            has_output |= batch.tokens[i].output;
-+        for (int i = 0; i < batch.view.size(); ++i) {
-+            has_output |= batch.view.tokens[i].output;
-         }
- 
-         // yield to the queue, so we can still handle metrics tasks while decoding
-@@ -4783,7 +4836,7 @@
-             return false; // retry with the updated n_batch
-         } else {
-             // success, apply batch metrics
--            metrics_post_decode(off, batch.view.size(), has_output);
-+            metrics_post_decode(off, std::min(batch.size() - off, batch.view.size()), has_output);
-         }
- 
-         // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
++# ggml-cuda logs the CUDA graph lines below with GGML_CUDA_GRAPH_DEBUG=1, and the server passes them on with --verbose
++def graph_server(monkeypatch, log_path, env: dict) -> ServerProcess:
++    # the server and ggml-cuda read these variables once per process, start() passes os.environ to the server
++    for name in ("GGML_CUDA_GRAPH_CACHE_SIZE", "GGML_CUDA_GRAPH_DEBUG", "GGML_CUDA_DISABLE_GRAPHS", "LLAMA_ARG_DEVICE"):
++        monkeypatch.delenv(name, raising=False)
++    for name, value in env.items():
++        monkeypatch.setenv(name, value)
++    # one CUDA device: each device keeps a graph cache of its own, which would multiply the counts below
++    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0])
++    server = qwen3_reranker()
++    server.n_ubatch = 512  # one batch per prompt below
++    server.debug = True
++    server.log_path = str(log_path)
++    return server
++
++
++def startup_log(server: ServerProcess) -> str:
++    # the server logs "model loaded" after the device list, the system info and the model setup, and answers /health
++    # from then on; its log thread writes the lines a moment later
++    for _ in range(100):
++        with open(server.log_path) as f:
++            log = f.read()
++        if "model loaded" in log:
++            break
++        time.sleep(0.1)
++    return log
++
++
++def cuda_graphs_listed(log: str) -> bool:
++    # the startup device list names a CUDA device and the CUDA backend was built with CUDA graphs
++    return re.search(r"- CUDA\d+ +: ", log) is not None and "USE_GRAPHS = 1" in log
++
++
++def require_cuda_graphs(server: ServerProcess):
++    # skip on builds without CUDA graphs: Metal, CPU, or CUDA with -DGGML_CUDA_GRAPHS=OFF
++    if not cuda_graphs_listed(startup_log(server)):
++        pytest.skip("no CUDA device with CUDA graphs")
++
++
++def read_log(server: ServerProcess) -> str:
++    server.stop()
++    with open(server.log_path) as f:
++        return f.read()
++
++
++def after_first_task(log: str) -> str:
++    # the log from the first request on, which leaves out the CUDA graph of the warm-up run at startup
++    start = log.find("processing task")
++    assert start >= 0, "no request in the log"
++    return log[start:]
++
++
++# four prompts of 105, 175, 235 and 335 tokens
++GRAPH_DOCUMENTS = [" ".join(["graph"] * n) for n in (30, 100, 160, 260)]
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_graph_cache_shapes(monkeypatch, tmp_path):
++    # the four prompts in turn, three times. A cache keyed by the first node holds one graph, resets its warmup at every
++    # change of shape and captures none; with one graph per shape, each shape is captured in the second round and
++    # replayed in the third, and all three rounds compute the same scores.
++    server = graph_server(monkeypatch, tmp_path / "server.log", {"GGML_CUDA_GRAPH_DEBUG": "1"})
++    server.start()
++    require_cuda_graphs(server)
++    first = {}
++    for _ in range(3):
++        for document in GRAPH_DOCUMENTS:
++            scores, _ = rerank(server, "Machine learning is", [document])
++            assert scores == first.setdefault(document, scores)
++    log = after_first_task(read_log(server))
++    assert log.count("CUDA graph warmup complete") == len(GRAPH_DOCUMENTS)
++    assert "CUDA graph warmup reset" not in log

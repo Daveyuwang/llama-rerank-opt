@@ -1,0 +1,19 @@
+2026-12-01T16:40:57Z
+Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+rounds=3 partition=holdout sizes=1 8 32 power=0 reference=first
+tie_logit=0.5 min_top1=0.90 max_decisive_flips=0 min_dndcg=-0.03
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+== org4b: ~/rerank-final/bin/stock ~/models/qwen3-reranker-4b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+36fb03c3419b817d3bba9de2809969056b12fd3c46503a51b0cd4072f11e5137  ~/models/qwen3-reranker-4b-q8_0.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+== loc4b: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-4b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+5d6e608a89b8a74e2dbad431c025b802e683cfa87203e2558e9d2057a159a5c5  ~/rerank-edge/models/qwen3-reranker-4b-q8_0.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64

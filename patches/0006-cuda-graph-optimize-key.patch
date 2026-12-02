@@ -1,0 +1,71 @@
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index fe65dff..e8fff89 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -871,11 +871,14 @@ ggml_backend_cuda_context::ggml_backend_cuda_context(int device) :
+ #ifdef USE_CUDA_GRAPH
+ static bool ggml_cuda_graph_debug_enabled(); // defined with the other CUDA graph helpers below
+ 
++// GGML_CUDA_GRAPH_CACHE_SIZE caps the number of cached graphs. Without it only the idle sweep evicts, as before the
++// structural keys: a forward pass needs one graph per split (e.g. with --n-cpu-moe), and a cap below that number
++// evicts each graph before its second use, so none is ever captured.
+ static size_t ggml_cuda_graph_max_cached() {
+     static const size_t max_cached = [] {
+         const char * env = getenv("GGML_CUDA_GRAPH_CACHE_SIZE");
+-        const int v = env != nullptr ? atoi(env) : 64;
+-        return v > 0 ? (size_t) v : (size_t) 1;
++        const int v = env != nullptr ? atoi(env) : 0;
++        return v > 0 ? (size_t) v : SIZE_MAX;
+     }();
+     return max_cached;
+ }
+@@ -5871,8 +5874,9 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+     }
+ 
+ #ifdef USE_CUDA_GRAPH
+-    const uint64_t graph_key = ggml_cuda_graph_get_key(cgraph);
+-    const bool use_cuda_graph = ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
++    // the split is not allocated yet, so its key differs from the one graph_compute looks up: ask a new graph whether
++    // CUDA graphs can be used (see ggml_cuda_graph_set_enabled) instead of caching an entry that is never captured
++    const bool use_cuda_graph = ggml_cuda_info().devices[cuda_ctx->device].cc >= GGML_CUDA_CC_VOLTA && ggml_cuda_graph().is_enabled();
+ #else
+     const bool use_cuda_graph = false;
+     GGML_UNUSED(cuda_ctx);
+diff --git a/tools/server/tests/unit/test_rerank.py b/tools/server/tests/unit/test_rerank.py
+index 5830380..18aac45 100644
+--- a/tools/server/tests/unit/test_rerank.py
++++ b/tools/server/tests/unit/test_rerank.py
+@@ -402,3 +402,33 @@ def test_rerank_graph_cache_shapes(monkeypatch, tmp_path):
+     log = after_first_task(read_log(server))
+     assert log.count("CUDA graph warmup complete") == len(GRAPH_DOCUMENTS)
+     assert "CUDA graph warmup reset" not in log
++
++
++RE_GRAPH_NEW = re.compile(r"new CUDA graph key=([0-9a-f]{16})")
++RE_GRAPH_EVICT = re.compile(r"evicting CUDA graph key=([0-9a-f]{16}) \((captured|uncaptured)\)")
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_graph_cache_eviction(monkeypatch, tmp_path):
++    # four prompts, each three times in a row, twice, and room for two CUDA graphs: each shape is evicted before it
++    # returns and is captured again when it does. Every request computes the same scores, whether it runs directly,
++    # captures its graph or replays it. Each shape has one cache key: graph_optimize adds no entry of its own.
++    server = graph_server(monkeypatch, tmp_path / "server.log", {"GGML_CUDA_GRAPH_CACHE_SIZE": "2", "GGML_CUDA_GRAPH_DEBUG": "1"})
++    server.start()
++    require_cuda_graphs(server)
++    first = {}
++    for _ in range(2):
++        for document in GRAPH_DOCUMENTS:
++            for _ in range(3):
++                scores, _ = rerank(server, "Machine learning is", [document])
++                assert scores == first.setdefault(document, scores)
++    assert server.process.poll() is None
++    log = after_first_task(read_log(server))
++
++    created = RE_GRAPH_NEW.findall(log)
++    assert len(set(created)) == len(GRAPH_DOCUMENTS)
++    assert all(created.count(key) == 2 for key in created)  # each shape is created again in the second pass
++    assert any(state == "captured" for _, state in RE_GRAPH_EVICT.findall(log))
++    assert log.count("CUDA graph warmup complete") == 2 * len(GRAPH_DOCUMENTS)  # and captured again
++    assert "CUDA graph warmup reset" not in log

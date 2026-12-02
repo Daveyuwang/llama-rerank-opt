@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# MODEL, CASES, STOCK_SERVER and PREFIX_SERVER must name local files.
+# Stock against standalone patch 0001 under KV cache pressure: both llama-server builds run the same seeded mixed
+# open-loop schedule at each cache size of the phase, in two sessions of opposite order. prefix_capacity_summary.py
+# pairs the runs of the main and tight phases.
+# usage: scripts/prefix_capacity_ab.sh NEW_DIRECTORY [main|tight]
+# MODEL, CASES, STOCK_SERVER and PREFIX_SERVER must name local files. BASE is the llama.cpp commit of both builds
+# (default 4663f9ca8a97c525ba3d248711fa2b52050920ec) and PREFIX_PATCH the patch of PREFIX_SERVER (default
+# upstream/0001-server-rerank-shared-prefix.patch; give the summary the same file with --patch); settings.txt records
+# both. NGL, FA, CTK and CTV replace -ngl 99, -fa on, -ctk f16 and -ctv f16 as in server.sh; the phase sets -c.
+# macOS: scripts/build.sh builds Metal (BACKEND=metal); server.sh says why NGL=0 on it is not a clean CPU arm.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 : "${MODEL:?}" "${CASES:?}" "${STOCK_SERVER:?}" "${PREFIX_SERVER:?}"
+base=${BASE:-4663f9ca8a97c525ba3d248711fa2b52050920ec}
+patch=${PREFIX_PATCH:-$repo/upstream/0001-server-rerank-shared-prefix.patch}
 out=${1:?usage: prefix_capacity_ab.sh NEW_DIRECTORY [main|tight]}
 phase=${2:-main}
 case "$phase" in
@@ -14,19 +24,21 @@ mkdir "$out"
 source "$repo/scripts/server.sh"
 trap stop_server EXIT
 
-flags=(--reranking -ngl 99 --fit off -fa on -ctk f16 -ctv f16 -np 32 -kvu -b 8192 -ub 2048)
+flags=(--reranking -ngl "${NGL:-99}" --fit off -fa "${FA:-on}" -ctk "${CTK:-f16}" -ctv "${CTV:-f16}"
+       -np 32 -kvu -b 8192 -ub 2048)
 client=(python3 -B "$repo/scripts/graph_mixed_load.py" --cases "$CASES" --port "$PORT" --rate8 8)
 {
-    echo "base=4663f9ca8a97c525ba3d248711fa2b52050920ec"
+    echo "base=$base"
     echo "capacity_tokens=$sizes"
     echo "seconds=20 rates=8,2 seed=48 warmup_seconds=3 warmup_seed=49"
     echo "flags=${flags[*]}"
-    sha256sum "$STOCK_SERVER" "$PREFIX_SERVER" "$MODEL" "$CASES" "$repo/upstream/0001-server-rerank-shared-prefix.patch"
+    server_sha256 "$STOCK_SERVER" "$PREFIX_SERVER"
+    sha256 "$MODEL" "$CASES" "$patch"
     "$STOCK_SERVER" --version
     "$PREFIX_SERVER" --version
-    nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+    host_info
     uptime
-    nproc
+    ncpu
 } > "$out/settings.txt" 2>&1
 "${client[@]}" --seconds 20 --seed 48 --schedule-only --out "$out/schedule.jsonl"
 for session in 1 2; do

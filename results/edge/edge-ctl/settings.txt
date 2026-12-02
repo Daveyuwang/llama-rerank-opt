@@ -1,0 +1,43 @@
+2026-12-01T19:11:04Z
+Linux 6.18.33.2-microsoft-standard-WSL2 x86_64
+name, driver_version, memory.total [MiB]
+NVIDIA GeForce RTX 5080, 617.42, 16303 MiB
+rounds=3 partition=holdout sizes=1 8 32 power=0 reference=first
+tie_logit=0.5 min_top1=0.90 max_decisive_flips=0 min_dndcg=-0.03
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  /mnt/d/Projects/rerank-spike/data/cases.jsonl
+== orgq8: ~/rerank-final/bin/stock ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+  runs 5e13ea124d322d5ff724e248e692af37179936b446a57171b4d0c268c6887681  ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-server
+22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48  ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 5080 (16275 MiB, 14953 MiB free)
+== q4km: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+  runs 5e13ea124d322d5ff724e248e692af37179936b446a57171b4d0c268c6887681  ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-server
+8f0261aed961d6df78d609b9927e27f19f3660c70d4d03889baaee36925864df  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 5080 (16275 MiB, 14953 MiB free)
+== q4kmctl: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+  runs 5e13ea124d322d5ff724e248e692af37179936b446a57171b4d0c268c6887681  ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-server
+f0e065a22c92e28f0fb85e17492dc87e2750880970d40d3ee0879440cabae94b  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 5080 (16275 MiB, 14953 MiB free)
+== q4kmctl8: ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf 
+server flags: --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+6080ba29045c5315820df423b19a9524145dd5b0783c5a8e756017df7935e964  ~/rerank-final/bin/stock
+  runs 5e13ea124d322d5ff724e248e692af37179936b446a57171b4d0c268c6887681  ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-server
+1908e73a98b484c6af674c8bd4be293509ce5be0c5d4aad1b67bd63bded763d6  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf
+version: 1.0.0-dev (build 1, commit b94959a)
+built with GNU 14.4.0 for Linux x86_64
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 5080 (16275 MiB, 14953 MiB free)

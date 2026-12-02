@@ -1,0 +1,1 @@
+{"sampler": "nvidia-smi", "interval_ms": 100, "idle_seconds": 15, "idle_start": 1796143544.529, "active_start": 1796143559.558, "t0": 1796143560.570, "t1": 1796143585.692}

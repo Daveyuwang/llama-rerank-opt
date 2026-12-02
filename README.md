@@ -20,7 +20,9 @@ ubatch that holds many short prompts.
 | `0002-server-rerank-tokenize-query-once` | Tokenizes the template and query once per request instead of once per document. Applies after 0001. |
 | `0003-cuda-fa-skip-masked-kv` | The FA mask scan also finds, per query tile, the first visible K/V block and the longest fully masked run; the MMA kernel skips them through its block order, with an unchanged main loop. Adds test-backend-ops cases. |
 | `0004-cuda-fa-whole-tiles-sm120` | On sm_120 GPUs, schedules whole tiles instead of stream-k when the K/V length is at most twice the query count. |
-| `0005-cuda-graph-rerank-buckets` | Keys `ggml-cuda`'s CUDA Graph cache by topology/shape/pointer hash with bounded LRU eviction (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) and pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, enabling steady-state CUDA Graph replay on variable-length prompts. Applies after 0001. |
+| `0005-cuda-graph-multi-key-cache` | Keys `ggml-cuda`'s CUDA Graph cache by a hash of topology, shapes and pointers, so that each batch shape keeps its own captured graph instead of resetting the single one. It lengthens the idle sweep from 10 s to 60 s, and under a cap (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) it evicts uncaptured entries first, then the least recently used. Adds server tests. Applies after 0002. |
+| `0006-cuda-graph-optimize-key` | Stops `graph_optimize` from adding a cache entry under a key computed before the tensors are allocated, which `graph_compute` never looks up, and drops 0005's default cap so that only the idle sweep evicts (`GGML_CUDA_GRAPH_CACHE_SIZE` still sets one). Applies after 0005. |
+| `optional/0007-server-rerank-graph-buckets` | Pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, so that requests of different lengths replay the same CUDA graphs. The server turns the padding on only when the model and KV cache are fully on a CUDA GPU with graphs enabled, and logs the reason when it does not. Optional: it pays off for single-document requests to a small model and costs throughput with longer batches, larger models and concurrent load (report section 2.7). Applies after 0006. |
 
 The patches apply to llama.cpp [b94959a](https://github.com/ggml-org/llama.cpp/commit/b94959a64d011915d77a5381c7d4846dcda99530).
 They are not part of upstream llama.cpp; patch `0001` is proposed in [ggml-org/llama.cpp#33324](https://github.com/ggml-org/llama.cpp/issues/33324).
@@ -31,7 +33,9 @@ They are not part of upstream llama.cpp; patch `0001` is proposed in [ggml-org/l
 RTX 5080 under WSL2, llama.cpp b94959a. Each request holds one ToolRet tool-retrieval query and N candidate tools;
 the numbers come from the held-out half of the queries, with `llama-server -np 32 -kvu -b 8192 -ub 2048 -fa on`
 and 200 requests per server and N, sent one at a time. llama.cpp runs Q8_0 GGUF files; vLLM 0.34 runs the original
-bf16 checkpoints with its default prefix caching, on the same prompt text.
+bf16 checkpoints with its default prefix caching, on the same prompt text. "Patched" in both tables and in the
+numbers at the top means patches `0001` to `0004`; the bullets that name `0005` to `0007`, the five-patch build or
+padding measure the CUDA Graph patches.
 
 | Qwen3-Reranker-0.6B, N=32 | stock | patched | change | vLLM |
 | --- | --- | --- | --- | --- |
@@ -46,23 +50,30 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
 | P95 latency | 733.2 ms | 519.1 ms | -29.2% (95% CI -29.9% to -21.9%) | 625.3 ms |
 | Throughput | | | +71.6% | +41.7% over stock |
 
-- Server patches alone (0001, 0002) at N=32: throughput +60.7%, P95 -26.8%; the server processes 39.7% fewer
-  prompt tokens. CUDA patches alone (0003, 0004): throughput +20.1%, P95 -17.5%.
+- Server patches alone (0001, 0002) at N=32: throughput +60.7%, P95 -26.8%; the server processes 39.7% fewer prompt
+  tokens. CUDA patches alone (0003, 0004): throughput +20.1%, P95 -17.5%.
 - At N=8: throughput +57.7%, P95 -38.5%, mostly from the server patches (+48.4% alone).
-- At N=1 nothing is shared. With `0001` to `0004`, 1,600 single-document requests per build showed 1.3% lower
-  throughput and 3.8% lower P95 than stock. Adding `0005` (shape-bucketed CUDA Graph replay) cuts N=1 P50 from 11.4
-  to 8.5 ms, cuts N=1 P95 by 61.0% (29.0 to 11.3 ms) and lifts N=1 throughput by +52.6% (`metatool` +66.2%, P50
-  7.1 ms / P95 10.2 ms); on N=8 `metatool`, P95 drops 50.9% to 17.0 ms and throughput rises +42.9%. On N=32, `0005`
-  adds another +6.9% throughput (`metatool` +12.5%) with 100% top-1 agreement and +14 MiB VRAM for 6 cached buckets
-  (`docs/report.md`, sections 4.10 and 4.11).
-- vLLM was not rerun in the `0005` sessions, so comparing `0005` with vLLM crosses sessions: the four-patch build
-  measured an N=32 P50 of 79.5 ms in the sessions of the main table and 117.7 ms in the `0005` sessions. Against the
-  earlier vLLM runs, the five-patch build has the lower N=1 P95 (11.3 against 14.9 ms) while vLLM keeps the lower N=1
-  median (6.0 against 8.5 ms); on N=8 `metatool` it has the lower P50 and P95 (12.4 / 17.0 against 17.2 / 24.7 ms);
-  on N=32 `metatool` it has the lower P50 (29.0 against 38.4 ms) and the higher P95 (146.3 against 49.1 ms).
-- In four fresh 0.6B holdout sessions, enabling `0005` reduced single-document P95 from 33.7 to 10.4 ms. For APIBank
-  at N=8, P95 fell from 32.6 to 30.7 ms while median latency rose from 28.0 to 29.6 ms. The default keeps padding
-  enabled on this configuration. [Padding comparison](docs/report.md#412-isolating-the-effect-of-rerank-padding)
+- At N=1 nothing is shared. With `0001` to `0004`, 1,600 single-document requests per build showed 1.3% lower throughput
+  and 3.8% lower P95 than stock. With Qwen3-Reranker-0.6B, the five-patch build (`0001` to `0004` plus the graph cache
+  and the padding, which were one patch `0005` before they became `0005` and `0007`; without `0006`) cut N=1 P50 from
+  11.4 to 8.5 ms, cut N=1 P95 by 61.0% (29.0 to 11.3 ms) and lifted N=1 throughput by +52.6% (`metatool` +66.2%, P50
+  7.1 ms / P95 10.2 ms); on N=8 `metatool`, P95 dropped 50.9% to 17.0 ms and throughput rose +42.9%. On N=32 it added
+  another +6.9% throughput (`metatool` +12.5%) with 100% top-1 agreement and +14 MiB VRAM for 6 cached buckets
+  (`docs/report.md`, sections 4.10 and 4.11). With Qwen3-Reranker-4B, the cache with padding cut N=1 P95 by 14.7%
+  against the four patches but lowered throughput by 5.4% at N=8 and 3.4% at N=32. The padding causes that: without it
+  (`0001` to `0006`) the 4B model matches or beats the four patches at every size on dev and held-out queries, and at
+  N=1 also with prompts sent once (section 4.4).
+- vLLM was not rerun in the five-patch sessions, so comparing that build with vLLM crosses sessions: the four-patch
+  build measured an N=32 P50 of 79.5 ms in the sessions of the main table and 117.7 ms in the five-patch sessions.
+  Against the earlier vLLM runs, the five-patch build has the lower N=1 P95 (11.3 against 14.9 ms) while vLLM keeps the
+  lower N=1 median (6.0 against 8.5 ms); on N=8 `metatool` it has the lower P50 and P95 (12.4 / 17.0 against 17.2 / 24.7
+  ms); on N=32 `metatool` it has the lower P50 (29.0 against 38.4 ms) and the higher P95 (146.3 against 49.1 ms).
+- In four fresh 0.6B holdout sessions, the five-patch build reduced single-document P95 from 33.7 to 10.4 ms against
+  four patches. With `0006` the cache alone captures the batch shapes that repeat: `0001` to `0006` cut held-out
+  single-document P95 by 50% (28.5 to 14.3 ms), and the optional padding (`0007`) shortened it by another 19% (to
+  11.7 ms) at about 2% less throughput at N=8 and 32. When every prompt is sent only once, `0001` to `0006` cut
+  single-document P95 by 50% (28.4 to 14.3 ms) and `0007` by another 25% (to 10.7 ms), with 3% more throughput.
+  [Padding comparison](docs/report.md#412-isolating-the-effect-of-rerank-padding)
 - vLLM's prefix caching gives it most of its lead with the small model: without it, vLLM takes 133 ms at N=32
   (P50), slower than patched llama.cpp. Nsight Systems profiling (`results/profile/`) confirms that on cold unseen
   N=32 `apibank` requests `all` (122 to 128 ms) beats vLLM (143 to 145 ms), and repeating the same request across
@@ -83,11 +94,20 @@ bf16 checkpoints with its default prefix caching, on the same prompt text.
   against 31.8 s for stock.
 - In a three-session test at that load, N=32 P95 was 947 ms with four patches, 889 ms with five patches and padding
   off, and 924 ms with padding on. Padding reduced N=8 P95 from 233 to 230 ms. All 49,335 measured requests over both
-  tested loads completed successfully. [Concurrent padding comparison](docs/report.md#413-cuda-graph-padding-under-concurrent-mixed-load)
-- In a local tool-calling agent with a warm Qwen3-8B planner, switching from the stock reranker to five patches
-  cut instruction-to-SQL-result P95 from 375.6 to 314.3 ms. Both returned the same tools and answers on all 64
-  paired attempts. Giving the planner all 32 tools directly had the lowest median and used 4.62 GiB less peak GPU
+  tested loads completed successfully. With `0006` and no cache cap, padding raised the pooled P95 at all four load
+  points (by 4% to 63%), so concurrent traffic is better served without `0007`.
+  [Concurrent padding comparison](docs/report.md#413-cuda-graph-padding-under-concurrent-mixed-load)
+- In a local tool-calling agent with a warm Qwen3-8B planner, switching from the stock reranker to the five-patch build
+  with padding on cut instruction-to-SQL-result P95 from 375.6 to 314.3 ms. Both returned the same tools and answers on
+  all 64 paired attempts. Giving the planner all 32 tools directly had the lowest median and used 4.62 GiB less peak GPU
   memory. [Agent latency, correctness and memory](docs/tool-agent.md#results-on-the-rtx-5080)
+- Quantization (section 4.15 of the report): Q8_0 weights rank like F16; Q4_K_M and IQ4_XS made with an importance
+  matrix from the dev queries change one clear top-1 result of 20 queries (a Q4_K_M without it does not), and 4-bit
+  weights save memory but not time; a q8_0 KV cache cuts the cache from 3.5 to 1.9 GiB and keeps the ranking at a 10%
+  to 23% higher N=32 P95; a q4_0 KV cache breaks the ranking. With `graph6` (`0001` to `0006` with the padding of
+  `0007` on), the patches keep their gains with every format, and energy per document falls by 44% (0.6B) and 39%
+  (4B) (section 4.16).
+  [Edge regression, quantization and power scripts](docs/edge.md)
 - Correctness: all 4,464 FA cases of test-backend-ops pass; the new server tests show that shared and separate
   evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
   tokens are skipped, and that the query part tokenized once gives bit-identical scores.
@@ -109,7 +129,9 @@ scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/
   not share.
 - 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries; everything else runs
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
-- Measured on one GPU (RTX 5080) under WSL2; Qwen3-Reranker-4B was measured with patches `0001` to `0004` (without `0005`).
+- Measured on one GPU (RTX 5080) under WSL2. The two tables and the numbers at the top use patches `0001` to `0004`; the
+  bullets on N=1, padding and the tool agent name the CUDA Graph builds they used (report sections 4.4 and 4.10 to
+  4.14).
 
 ## Replay the tool-agent results on CPU
 
@@ -146,7 +168,7 @@ for the model download, the `hf` command from `huggingface_hub`. From this repos
 git clone https://github.com/ggml-org/llama.cpp
 git -C llama.cpp checkout b94959a64d011915d77a5381c7d4846dcda99530
 cp -r llama.cpp llama.cpp-stock
-scripts/apply_patches.sh llama.cpp     # all five patches
+scripts/apply_patches.sh llama.cpp     # patches 0001 to 0006; patches/optional/ holds the rerank padding
 scripts/build.sh llama.cpp             # llama-server, llama-bench and test-backend-ops in llama.cpp/build/bin
 scripts/build.sh llama.cpp-stock
 ```
@@ -202,34 +224,41 @@ python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-hol
 
 | Script | Measures | Recorded output |
 | --- | --- | --- |
-| `scripts/ab_holdout.sh` | held-out A/B; `SERVER_ARGS` sets another server configuration, `vllm:DIR` adds vLLM | `results/ab-holdout/`, `results/configs/`, `results/model-4b/`, `results/cuda-graph/` |
+| `scripts/ab_holdout.sh` | held-out A/B; `SERVER_ARGS` sets another server configuration, `vllm:DIR` adds vLLM, `WARMUP_PARTITION=dev BENCH_ARGS=--each-candidate` sends every prompt once | `results/ab-holdout/`, `results/configs/`, `results/model-4b/`, `results/cuda-graph/`, `results/cuda-graph-4b/`, `results/padding-holdout/`, `results/patch-split/` |
 | `scripts/openloop.sh` | Poisson arrivals of N=32 requests at fixed rates | `results/openloop/` |
 | `scripts/mixed_load.sh` | N=8 and N=32 requests arriving together | `results/mixed/` |
 | `scripts/fa_kernel_ab.sh` | FA kernel time with test-backend-ops, rotated build order | `results/kernel/` |
 | `scripts/prefill_bench.sh` | single-sequence prefill with llama-bench, rotated build order | `results/prefill/` |
 | `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py` | Nsight Systems 0.6B timeline attribution for llama.cpp and vLLM | `results/profile/` |
 | `scripts/ncu_fa.sh` | FA per-kernel breakdown (`MODE=nsys`) and Nsight Compute counters (`MODE=ncu`) | `results/profile/` |
-| `scripts/graph_tail_ab.sh`, `scripts/graph_tail_summary.py` | `0005` padding off/on isolation on dev and holdout | `results/graph-tail/` |
-| `scripts/graph_mixed_ab.sh`, `scripts/graph_mixed_summary.py` | `0005` padding off/on under concurrent N=8 and N=32 load | `results/graph-mixed-load/` |
+| `scripts/graph_tail_ab.sh`, `scripts/graph_tail_summary.py` | padding off/on isolation on dev and holdout | `results/graph-tail/` |
+| `scripts/graph_mixed_ab.sh`, `scripts/graph_mixed_summary.py` | padding off/on under concurrent N=8 and N=32 load | `results/graph-mixed-load/` |
 | `scripts/tool_agent_ab.sh`, `scripts/tool_agent_summary.py` | end-to-end tool selection with Qwen3-8B planner and 0.6B reranker ([reproduce](docs/tool-agent.md#reproduce)) | `results/tool-agent/` |
 | `scripts/prefix_capacity_ab.sh`, `scripts/prefix_capacity_summary.py` | standalone `0001` under KV cache pressure on `4663f9c` ([reproduce](results/prefix-capacity/README.md#repeat-on-a-gpu)) | `results/prefix-capacity/` |
+| `scripts/quant_matrix.sh`, `scripts/make_calibration.py`, `scripts/quant_compare.py`, `scripts/pool_runs.py` | quantized weights and KV caches: making the models, accuracy against F16, latency ([guide](docs/edge.md#quantization-matrix)) | `results/quant/` |
+| `scripts/edge_regression.sh`, `scripts/edge_summary.py` | one-command accuracy and latency check of builds, models and KV types against a reference ([guide](docs/edge.md#one-command-regression)) | `results/edge/` |
+| `scripts/power_window.sh`, `scripts/power_summary.py` | board power, energy per document and memory of one configuration ([guide](docs/edge.md#power-energy-and-memory)) | `results/power/` |
+| `scripts/server_tests.sh` | the slow rerank server tests against one build, with the binary and test file hashes | `results/tests/` |
 
 The FA correctness tests run with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
 kernel A/B the stock build needs the new test cases, so before building it run
 `git -C llama.cpp-stock apply --include='tests/*' patches/0003-cuda-fa-skip-masked-kv.patch`. The server tests of
-0001 and 0002 are in llama.cpp's `tools/server/tests/unit/test_rerank.py`, marked `slow`; they load the model from
-`QWEN3_RERANKER_LOCAL_MODEL` or download it.
+0001, 0002 and 0005 to 0007 are in llama.cpp's `tools/server/tests/unit/test_rerank.py`, marked `slow`; they load the
+model from `QWEN3_RERANKER_LOCAL_MODEL` or download it.
+`scripts/server_tests.sh NAME SERVER 'shared_prefix or tokenize_query_once or graph'` runs them against one build
+without downloading the other preset models; without the third argument it runs the tests of 0001 and 0002 only.
 
 ## Layout
 
 | Path | Content |
 | --- | --- |
-| `patches/` | the five patches, in application order |
+| `patches/` | the six patches, in application order; `patches/optional/` the rerank padding (0007), applied after them |
 | [upstream/](upstream/) | standalone patch 0001 for llama.cpp `4663f9c` |
 | `scripts/` | apply, build, workload, benchmarks, profiling |
 | `results/` | recorded measurements, described in [results/README.md](results/README.md) |
 | `docs/report.md` | design, method, results and limitations |
 | [docs/tool-agent.md](docs/tool-agent.md) | end-to-end tool selection, planner cache settings and CPU replay |
+| [docs/edge.md](docs/edge.md) | edge regression, quantization matrix, power and memory, Apple Silicon steps |
 
 ## License
 

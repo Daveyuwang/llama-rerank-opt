@@ -1,0 +1,4 @@
+orgq8 ~/rerank-final/bin/stock ~/rerank-build/models/qwen3-reranker-0.6b-q8_0.gguf
+q4km ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m.gguf
+q4kmctl ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix.gguf
+q4kmctl8 ~/rerank-final/bin/stock ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf

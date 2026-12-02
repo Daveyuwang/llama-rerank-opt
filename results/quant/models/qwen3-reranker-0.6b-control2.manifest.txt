@@ -1,0 +1,8 @@
+# no-imatrix Q4_K_M control with the q8_0 rank head, 2026-12-01T19:10:56Z
+$ env LD_LIBRARY_PATH=~/rerank-toolchain/env/lib:/usr/lib/wsl/lib ~/rerank-pkgtest/llama.cpp-stock/build/bin/llama-quantize --tensor-type cls\.output=q8_0 ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf Q4_K_M
+version: 1.0.0-dev (build 1, commit b94959a)
+llama_tensor_get_type: cls.output.weight                    - applying manual override: q4_K -> q8_0
+[   1/ 311] cls.output.weight                    - [  1024,      2,      1,      1], type =    f16, converting to q8_0 .. size =     0.00 MiB ->     0.00 MiB
+[   3/ 311] token_embd.weight                    - [  1024, 151669,      1,      1], type =    f16, converting to q6_K .. size =   296.23 MiB ->   121.50 MiB
+7ccea76bd1be60e1e67f289bfb85cfec822c62bba4626ed6fa2bc3f8f88ff32f  ~/rerank-edge/models/qwen3-reranker-0.6b-f16.gguf
+1908e73a98b484c6af674c8bd4be293509ce5be0c5d4aad1b67bd63bded763d6  ~/rerank-edge/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf

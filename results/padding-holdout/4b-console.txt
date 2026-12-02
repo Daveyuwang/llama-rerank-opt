@@ -1,0 +1,71 @@
+== session 1: all
+{"n": 1, "batches": 100, "p50_ms": 23.662761999986515, "p95_ms": 32.391105000016296, "candidates_per_active_second": 41.4466176624752, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 71.29413100001614, "p95_ms": 130.05081700001142, "candidates_per_active_second": 105.90720376439171, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 268.6850750000076, "p95_ms": 537.2413749999794, "candidates_per_active_second": 107.72208097962508, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== session 1: nopad
+{"n": 1, "batches": 100, "p50_ms": 20.501720500007536, "p95_ms": 28.940359999978682, "candidates_per_active_second": 46.90115310893306, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 67.72783299999219, "p95_ms": 123.66980900000613, "candidates_per_active_second": 111.04970054959247, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 268.23537699999633, "p95_ms": 502.01143900000034, "candidates_per_active_second": 112.12439760985585, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== session 1: pad
+{"n": 1, "batches": 100, "p50_ms": 21.90930999998386, "p95_ms": 33.42159999999694, "candidates_per_active_second": 43.05667801504453, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 78.20285699997953, "p95_ms": 143.5822299999927, "candidates_per_active_second": 98.85224080495671, "ndcg10": 0.9349663369760223}
+{"n": 32, "batches": 100, "p50_ms": 281.0322635000091, "p95_ms": 549.9185580000301, "candidates_per_active_second": 103.61948343252918, "ndcg10": 0.8152203972577845}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: nopad
+{"n": 1, "batches": 100, "p50_ms": 20.055120499989698, "p95_ms": 31.811886000014056, "candidates_per_active_second": 46.56467908918169, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 70.31999599999494, "p95_ms": 135.53386000000955, "candidates_per_active_second": 108.32669052402024, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 266.08648500001664, "p95_ms": 522.3681690000035, "candidates_per_active_second": 110.80538399406495, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: pad
+{"n": 1, "batches": 100, "p50_ms": 20.73021449999146, "p95_ms": 32.16303799996467, "candidates_per_active_second": 44.71575842159467, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 78.01198900000372, "p95_ms": 137.83162099997526, "candidates_per_active_second": 102.50685839754578, "ndcg10": 0.9349663369760223}
+{"n": 32, "batches": 100, "p50_ms": 279.45568100000173, "p95_ms": 533.5699720000093, "candidates_per_active_second": 106.28881454036824, "ndcg10": 0.8152203972577845}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: all
+{"n": 1, "batches": 100, "p50_ms": 22.84983450002187, "p95_ms": 31.179198000018005, "candidates_per_active_second": 42.60124613006637, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 67.12965949998306, "p95_ms": 122.80607100001362, "candidates_per_active_second": 110.98400840191147, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 271.8064264999782, "p95_ms": 514.9726060000148, "candidates_per_active_second": 112.0880627576707, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== session 3: pad
+{"n": 1, "batches": 100, "p50_ms": 20.884457500017106, "p95_ms": 31.694895999976325, "candidates_per_active_second": 44.769393215942465, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 77.78813999999556, "p95_ms": 139.86438299997417, "candidates_per_active_second": 102.66602779068693, "ndcg10": 0.9349663369760223}
+{"n": 32, "batches": 100, "p50_ms": 286.49661599999376, "p95_ms": 522.2116290000258, "candidates_per_active_second": 106.93847948962468, "ndcg10": 0.8152203972577845}
+prompt tokens processed in the measured rounds: 550964 
+== session 3: all
+{"n": 1, "batches": 100, "p50_ms": 24.359882000027255, "p95_ms": 32.87190999998302, "candidates_per_active_second": 40.90229663044808, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 70.35638399997879, "p95_ms": 122.99731999996766, "candidates_per_active_second": 108.32692631809267, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 273.21741450003856, "p95_ms": 532.7753220000204, "candidates_per_active_second": 108.41261452605617, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== session 3: nopad
+{"n": 1, "batches": 100, "p50_ms": 20.599840500040045, "p95_ms": 30.621199000052002, "candidates_per_active_second": 46.683674705789876, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 70.46584399995481, "p95_ms": 123.61381099992741, "candidates_per_active_second": 110.82968707450924, "ndcg10": 0.934453099434723}
+{"n": 32, "batches": 100, "p50_ms": 270.2869769999552, "p95_ms": 540.9730999999738, "candidates_per_active_second": 109.67815594227922, "ndcg10": 0.8153096922195853}
+prompt tokens processed in the measured rounds: 550964 
+== all -> nopad
+A = all.jsonl
+B = nopad.jsonl
+  N scope      A P50   B P50   A P95   B P95  P95 chg            95% CI thru chg max|ds| p95|ds|  top1   dNDCG
+  1 all         23.4    20.4    32.4    30.6    -5.5% [ -11.6%,  -0.3%]    12.2%  0.0000  0.0000  1.00        
+  1 metatool    19.5    16.5    30.5    24.7   -19.0% [ -34.2%,  -1.4%]    19.1%  0.0000  0.0000  1.00        
+  1 apibank     27.3    25.6    33.7    32.8    -2.7% [  -9.1%,   2.0%]     7.4%  0.0000  0.0000  1.00        
+  8 all         70.1    70.3   124.4   127.4     2.4% [  -2.8%,   4.8%]     1.6%  0.0000  0.0000  1.00  0.0000
+  8 metatool    35.2    34.3    46.1    42.6    -7.7% [  -9.2%,   6.2%]     3.6%  0.0000  0.0000  1.00  0.0000
+  8 apibank    110.1   106.3   131.1   132.5     1.1% [  -2.8%,   7.2%]     0.9%  0.0000  0.0000  1.00  0.0000
+ 32 all        273.1   266.1   530.0   519.5    -2.0% [  -3.9%,   1.1%]     1.4%  0.0000  0.0000  1.00  0.0000
+ 32 metatool    96.3    94.3   120.1   112.0    -6.7% [  -8.7%,  -0.1%]     2.8%  0.0000  0.0000  1.00  0.0000
+ 32 apibank    485.2   478.9   540.1   539.6    -0.1% [  -4.2%,   1.9%]     1.1%  0.0000  0.0000  1.00  0.0000
+== all -> pad
+A = all.jsonl
+B = pad.jsonl
+  N scope      A P50   B P50   A P95   B P95  P95 chg            95% CI thru chg max|ds| p95|ds|  top1   dNDCG
+  1 all         23.4    21.0    32.4    32.2    -0.7% [  -4.2%,   3.9%]     6.1%  0.0038  0.0034  1.00        
+  1 metatool    19.5    17.8    30.5    29.2    -4.1% [ -36.5%,  14.4%]    13.5%  0.0000  0.0000  1.00        
+  1 apibank     27.3    28.3    33.7    32.8    -2.8% [  -7.3%,   4.3%]     1.0%  0.0038  0.0038  1.00        
+  8 all         70.1    78.1   124.4   139.6    12.2% [   6.5%,  17.2%]    -6.5%  0.0254  0.0028  1.00  0.0005
+  8 metatool    35.2    35.8    46.1    56.1    21.7% [  -2.6%,  24.3%]    -2.4%  0.0140  0.0028  1.00  0.0000
+  8 apibank    110.1   125.3   131.1   143.6     9.6% [   3.9%,  17.8%]    -7.8%  0.0254  0.0017  1.00  0.0010
+ 32 all        273.1   280.8   530.0   535.8     1.1% [   0.2%,   3.4%]    -3.5%  0.0463  0.0000  1.00 -0.0001
+ 32 metatool    96.3   105.7   120.1   136.8    13.9% [   3.3%,  18.2%]    -9.8%  0.0463  0.0000  1.00  0.0000
+ 32 apibank    485.2   498.0   540.1   549.9     1.8% [  -1.4%,   3.4%]    -2.1%  0.0192  0.0000  1.00 -0.0002

@@ -51,14 +51,13 @@ def load_run(directory, name, schedule, ctx):
     return rows, log.count("failed to find free space in the KV cache")
 
 
-def compare(directory):
+def compare(directory, patch):
     main, tight = directory / "main", directory / "tight"
     schedule = load_schedule(main)
     if load_schedule(tight) != schedule:
         raise ValueError("Tight-cache capture used different requests")
-    patch = Path(__file__).resolve().parents[1] / "upstream/0001-server-rerank-shared-prefix.patch"
     patch_sha = hashlib.sha256(patch.read_bytes()).hexdigest()
-    main_hashes = None
+    main_hashes = main_base = main_flags = None
     for group, capacities in [(main, ["normal", "pressure"]), (tight, ["tight"])]:
         order = []
         for session in (1, 2):
@@ -68,13 +67,24 @@ def compare(directory):
         if (group / "order.txt").read_text().splitlines() != order:
             raise ValueError(f"{group}: unexpected run order")
         settings = (group / "settings.txt").read_text()
+        # five sha256sum lines in order (stock, patched, model, workload, patch); server_sha256 adds an indented
+        # "  runs HASH  BINARY" line after each wrapper script, and a server's identity is the binary it runs
         hashes = re.findall(r"^([a-f0-9]{64})  .+$", settings, re.MULTILINE)
-        if (len(hashes) != 5 or hashes[0] == hashes[1] or hashes[-1] != patch_sha
-                or (main_hashes is not None and hashes != main_hashes)):
+        runs = dict(re.findall(r"^([a-f0-9]{64})  .+\n  runs ([a-f0-9]{64})  ", settings, re.MULTILINE))
+        servers = [runs.get(h, h) for h in hashes[:2]]
+        if (len(hashes) != 5 or servers[0] == servers[1] or hashes[-1] != patch_sha
+                or (main_hashes is not None and hashes + servers != main_hashes)):
             raise ValueError(f"{group}: inconsistent binaries, model, workload or patch")
-        if len(re.findall(r"commit 4663f9c[0-9a-f]*(?:-dirty)?\)", settings)) != 2:
+        hashes = hashes + servers
+        base = re.search(r"^base=([0-9a-f]{7,40})$", settings, re.MULTILINE)
+        if base is None or (main_base is not None and base.group(1) != main_base):
+            raise ValueError(f"{group}: missing or different base commit")
+        if len(re.findall(rf"commit {base.group(1)[:7]}[0-9a-f]*(?:-dirty)?\)", settings)) != 2:
             raise ValueError(f"{group}: expected both binaries on the standalone patch base")
-        main_hashes = hashes
+        flags = re.search(r"^flags=(.+)$", settings, re.MULTILINE)
+        if flags is None or (main_flags is not None and flags.group(1) != main_flags):
+            raise ValueError(f"{group}: missing or different llama-server flags")
+        main_hashes, main_base, main_flags = hashes, base.group(1), flags.group(1)
     all_pairs = []
     summary = {}
     for capacity, ctx, group in [("normal", 32768, main), ("pressure", 4096, main), ("tight", 1024, tight)]:
@@ -119,12 +129,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="extracted request traces and server logs")
     parser.add_argument("output", type=Path, help="new output directory")
+    parser.add_argument("--patch", type=Path, help="the PREFIX_PATCH of the capture (default: upstream 0001)",
+                        default=Path(__file__).resolve().parents[1] / "upstream/0001-server-rerank-shared-prefix.patch")
     args = parser.parse_args()
-    pairs, summary = compare(args.directory)
+    pairs, summary = compare(args.directory, args.patch)
     args.output.mkdir()
     with (args.output / "pairs.jsonl").open("x", encoding="utf-8", newline="\n") as handle:
         for row in pairs:
             print(json.dumps(row, allow_nan=False, separators=(",", ":")), file=handle)
     text = json.dumps(summary, indent=2, allow_nan=False)
-    (args.output / "summary.json").write_text(text + "\n", encoding="utf-8", newline="\n")
+    with (args.output / "summary.json").open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(text + "\n")
     print(text)

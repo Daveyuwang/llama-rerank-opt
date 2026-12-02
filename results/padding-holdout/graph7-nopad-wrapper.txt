@@ -1,0 +1,2 @@
+#!/bin/sh
+LLAMA_RERANK_GRAPH_BUCKETS=0 exec ~/rerank-edge/bin/graph7 "$@"

@@ -1,9 +1,10 @@
 """Compare two rerank_bench.py runs (reference A, candidate B) of the same workload.
 
 Latency: P50, P95 and throughput for each candidate count N, overall and per domain, with a bootstrap 95% interval
-for the P95 change that resamples queries (all rounds of a query move together). Throughput is total A time over
-total B time, since requests are sent one at a time. Scores: largest and P95 absolute difference, top-1 agreement
-and nDCG@10 change. The domain of a query is the prefix of its id (metatool_..., apibank_...).
+for the P95 change that resamples queries (all rounds of a query, and all its candidates sent as requests of their
+own by rerank_bench.py --each-candidate, move together). Throughput is total A time over total B time, since
+requests are sent one at a time. Scores: largest and P95 absolute difference, top-1 agreement and nDCG@10 change.
+The domain of a query is the prefix of its id (metatool_..., apibank_...).
 
 usage: python3 -I ab_compare.py A.jsonl B.jsonl [--out result.json]
 """
@@ -59,7 +60,7 @@ def main():
             change = p95(lb) / p95(la) - 1
             by_query = defaultdict(list)
             for k in keys:
-                by_query[k[0]].append(k)
+                by_query[k[0].split("#")[0]].append(k)  # the requests of rerank_bench.py --each-candidate too
             queries = sorted(by_query)
             boots = []
             for _ in range(args.boot):

@@ -1,0 +1,4 @@
+pytest -m slow -k 'graph or (tokenize_query_once and documents0)' unit/test_rerank.py -q -rfEs, server: 0007-cpu (0001 to 0007, CPU-only build, llama-server sha256 d7eaf07edbd5f8afa4313c8571752cfbd75c443144362ba46634ab805c990bae, test_rerank.py sha256 0723a814f40801eb5b01f3a20aa387d52e25c71891ad0b522227c861a18606ce)
+SKIPPED [2] unit/test_rerank.py:368: no CUDA device with CUDA graphs
+SKIPPED [3] unit/test_rerank.py:458: rerank graph buckets: disabled (no CUDA device)
+6 passed, 5 skipped, 29 deselected in 9.93s

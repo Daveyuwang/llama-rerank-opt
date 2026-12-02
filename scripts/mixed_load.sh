@@ -3,7 +3,10 @@
 # R8S (default 10 20 30 40 per second), DURATION seconds per point (default 40). This measures how arrivals of
 # small requests affect the completion rate and queue-inclusive latency of larger requests.
 # usage: MODEL=model.gguf scripts/mixed_load.sh OUT_DIR NAME=SERVER_BIN ...
-# SERVER_ARGS replaces the server configuration (default: the benchmark configuration of the results).
+# SERVER_ARGS replaces the server configuration (default: the benchmark configuration of the results) and NGL, FA,
+# CTX, CTK and CTV its common flags, see server.sh.
+# macOS: scripts/build.sh builds Metal (BACKEND=metal); server.sh says why NGL=0 on it is not a clean CPU arm.
+# The default rates fit the RTX 5080 of the results; on another machine set R8S to its capacity.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=server.sh
@@ -29,7 +32,7 @@ print(f"  N=8 at {rate:>3}/s  N={n:<2} requests: completed {done:5.2f}/s  p50 {p
 }
 for spec in "$@"; do
     name=${spec%%=*}
-    start_server "${spec#*=}" "$out/mixed-$name.server.log" "${bench_args[@]}"
+    start_server "${spec#*=}" "$out/mixed-$name.server.log" ${bench_args[@]+"${bench_args[@]}"}
     rm -f "$out/mixed-$name.warmup.jsonl"
     load --n 32 --rates 3 --seconds 10 --out "$out/mixed-$name.warmup.jsonl" > /dev/null
     rm -f "$out/mixed-$name.warmup.jsonl"

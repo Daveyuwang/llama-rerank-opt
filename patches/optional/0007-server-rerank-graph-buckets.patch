@@ -1,0 +1,429 @@
+diff --git a/common/common.cpp b/common/common.cpp
+index b009d46..8cb911c 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1151,6 +1151,8 @@ struct common_init_result::impl {
+ 
+     std::vector<common_sampler_ptr> samplers;
+     std::vector<llama_sampler_seq_config> samplers_seq_config;
++
++    int32_t n_gpu_layers = -1;
+ };
+ 
+ static const std::map<common_decision_type, std::string> COMMON_DECISION_TYPE_NAMES = {
+@@ -1279,6 +1281,7 @@ common_init_result::common_init_result(common_params & params, bool model_only)
+     auto cparams = common_context_params_to_llama(params);
+ 
+     common_fit_apply(params, mparams, cparams);
++    pimpl->n_gpu_layers = mparams.n_gpu_layers;
+ 
+     llama_model * model = common_model_load(params.model.get_paths(), mparams);
+     if (model == NULL) {
+@@ -1324,6 +1327,11 @@ common_init_result::common_init_result(common_params & params, bool model_only)
+         cparams.n_seq_max  *= 2;
+     }
+ 
++    if (cparams.embeddings && cparams.kv_unified && cparams.pooling_type == LLAMA_POOLING_TYPE_RANK &&
++            cparams.n_seq_max < llama_max_parallel_sequences()) {
++        cparams.n_seq_max = std::max(cparams.n_seq_max, (uint32_t) params.n_parallel + 1);
++    }
++
+     // embeddings need the whole batch in one ubatch, so n_batch must not be larger than n_ubatch
+     // (server.cpp does this check for --embedding, but before the model is loaded)
+     if (cparams.embeddings && cparams.n_batch > cparams.n_ubatch) {
+@@ -1422,6 +1430,10 @@ void common_init_result::reset_samplers() {
+     }
+ }
+ 
++int32_t common_init_result::n_gpu_layers() const {
++    return pimpl->n_gpu_layers;
++}
++
+ std::vector<llama_adapter_lora_ptr> & common_init_result::lora() {
+     return pimpl->lora;
+ }
+diff --git a/common/common.h b/common/common.h
+index e16bee7..fc41456 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -1029,6 +1029,9 @@ struct common_init_result {
+ 
+     std::vector<llama_adapter_lora_ptr> & lora();
+ 
++    // n_gpu_layers the model was loaded with, after --fit lowered it (negative: all layers)
++    int32_t n_gpu_layers() const;
++
+ private:
+     struct impl;
+     std::unique_ptr<impl> pimpl;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 03f3331..203da41 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1072,6 +1072,69 @@ static bool add_mtmd_chunk(const server_slot & slot, const mtmd_input_chunk * ch
+     return true;
+ }
+ 
++// rerank bucket padding (LLAMA_RERANK_GRAPH_BUCKETS) only pays off when every layer and the KV cache run on a
++// CUDA device with CUDA graphs; on Metal, the CPU or a partial offload the pad tokens are wasted compute
++static bool rerank_graph_buckets_supported(const common_params & params, const llama_model * model, int32_t n_gpu_layers,
++        std::string & reason) {
++    const char * env = getenv("LLAMA_RERANK_GRAPH_BUCKETS");
++    if (env != nullptr && atoi(env) == 0) {
++        reason = "LLAMA_RERANK_GRAPH_BUCKETS=0";
++        return false;
++    }
++    // ROCm and MUSA builds register as "ROCm" and "MUSA" and capture graphs only with GGML_HIP_GRAPHS / GGML_MUSA_GRAPHS
++    ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
++    if (reg == nullptr || ggml_backend_reg_dev_count(reg) == 0) {
++        reason = "no CUDA device";
++        return false;
++    }
++    bool use_graphs = false;
++    auto get_features = (ggml_backend_get_features_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_get_features");
++    for (const ggml_backend_feature * f = get_features ? get_features(reg) : nullptr; f != nullptr && f->name != nullptr; ++f) {
++        use_graphs = use_graphs || std::string(f->name) == "USE_GRAPHS";
++    }
++    // ggml-cuda disables graphs when GGML_CUDA_DISABLE_GRAPHS is set to any value
++    if (!use_graphs || getenv("GGML_CUDA_DISABLE_GRAPHS") != nullptr) {
++        reason = "CUDA graphs disabled";
++        return false;
++    }
++    // --device lists the devices followed by nullptr, --device none is {nullptr}; every listed device must be a CUDA one
++    if (!params.devices.empty()) {
++        if (std::none_of(params.devices.begin(), params.devices.end(),
++                [reg](ggml_backend_dev_t dev) { return dev != nullptr && ggml_backend_dev_backend_reg(dev) == reg; })) {
++            reason = "no CUDA device selected";
++            return false;
++        }
++        if (!std::all_of(params.devices.begin(), params.devices.end(),
++                [reg](ggml_backend_dev_t dev) { return dev == nullptr || ggml_backend_dev_backend_reg(dev) == reg; })) {
++            reason = "non-CUDA device selected";
++            return false;
++        }
++    } else {
++        // without --device the model loader also puts layers on the RPC servers
++        for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
++            if (std::string(ggml_backend_reg_name(ggml_backend_dev_backend_reg(ggml_backend_dev_get(i)))) == "RPC") {
++                reason = "RPC device in use";
++                return false;
++            }
++        }
++    }
++    // n_gpu_layers is the value the model was loaded with, which --fit may have lowered from -ngl auto (-1);
++    // negative means all layers, and a full offload needs every layer plus the output layer
++    const int32_t n_layer_all = llama_model_n_layer(model) + llama_model_n_layer_nextn(model);
++    if ((n_gpu_layers >= 0 && n_gpu_layers <= n_layer_all) || params.no_kv_offload) {
++        reason = "model or KV cache not fully offloaded";
++        return false;
++    }
++    // -ot, --cpu-moe and --fit keep tensors in other buffers through these overrides
++    for (const auto & tbo : params.tensor_buft_overrides) {
++        if (tbo.pattern != nullptr) {
++            reason = "tensor buffer overrides";
++            return false;
++        }
++    }
++    return true;
++}
++
+ //
+ // server_context_impl (private implementation)
+ //
+@@ -1163,6 +1226,8 @@ private:
+     // if swa_full is enabled, this is set to 0 to simulate a non-SWA model
+     int32_t n_swa;
+ 
++    bool rerank_graph_buckets = false; // see rerank_graph_buckets_supported()
++
+     // n_swa for server_prompt::get_reuse(): 0 with a recurrent state, which holds one position only
+     int32_t n_swa_reuse;
+ 
+@@ -1623,6 +1688,30 @@ private:
+             slot.reset();
+         }
+ 
++        // the context resolves the pooling type, which may come from the model file
++        if (llama_pooling_type(ctx_tgt) == LLAMA_POOLING_TYPE_RANK) {
++            // pad tokens need a causal model in a unified KV cache, a spare sequence id and no draft context
++            std::string reason;
++            if (!rerank_graph_buckets_supported(params_base, model_tgt, llama_init->n_gpu_layers(), reason)) {
++            } else if (!llama_get_causal_attn(ctx_tgt)) {
++                reason = "non-causal model";
++            } else if (llama_get_memory(ctx_tgt) == nullptr || !params_base.kv_unified) {
++                reason = "KV cache not unified";
++            } else if (llama_model_is_recurrent(model_tgt) || llama_model_is_hybrid(model_tgt) || n_swa != 0) {
++                reason = "recurrent, hybrid or SWA model";
++            } else if (ctx_dft != nullptr) {
++                reason = "draft context";
++            } else if ((uint32_t) slots.size() >= llama_n_seq_max(ctx_tgt)) {
++                reason = "no spare sequence id";
++            }
++            rerank_graph_buckets = reason.empty();
++            if (rerank_graph_buckets) {
++                SRV_INF("%s", "rerank graph buckets: enabled\n");
++            } else {
++                SRV_INF("rerank graph buckets: disabled (%s)\n", reason.c_str());
++            }
++        }
++
+         {
+             const char * LLAMA_TRACE = getenv("LLAMA_TRACE");
+             trace = LLAMA_TRACE ? atoi(LLAMA_TRACE) : 0;
+@@ -3646,16 +3735,64 @@ private:
+             ids.erase(std::remove_if(ids.begin(), ids.end(), [&](int32_t id) { return !slots[id].is_processing(); }), ids.end());
+         }
+ 
++        auto rerank_pad_bucket = [&](int32_t off, int32_t n_tokens, int32_t n_batch_cur) -> int32_t {
++            if (!rerank_graph_buckets || n_tokens <= 0 || n_tokens >= n_batch_cur) {
++                return n_tokens;
++            }
++            if (!llama_get_causal_attn(ctx_tgt) || llama_get_memory(ctx_tgt) == nullptr || !params_base.kv_unified ||
++                    llama_model_is_recurrent(model_tgt) || llama_model_is_hybrid(model_tgt) || n_swa != 0 || ctx_dft != nullptr ||
++                    llama_pooling_type(ctx_tgt) != LLAMA_POOLING_TYPE_RANK || batch.has_embd() ||
++                    (uint32_t) slots.size() >= llama_n_seq_max(ctx_tgt)) {
++                return n_tokens;
++            }
++            for (int32_t i = off; i < off + n_tokens; ++i) {
++                const int32_t sid = batch.tokens[i].id_slot;
++                if (sid < 0 || sid >= (int32_t) slots.size() || !slots[sid].task ||
++                        slots[sid].task->type != SERVER_TASK_TYPE_RERANK || slots[sid].alora_invocation_start >= 0) {
++                    return n_tokens;
++                }
++            }
++            static constexpr int32_t k_buckets[] = { 128, 192, 256, 384, 512, 768, 1024, 1536, 2048 };
++            for (int32_t b : k_buckets) {
++                if (b >= n_tokens && b <= n_batch_cur && b <= batch.n_tokens_alloc) {
++                    return b;
++                }
++            }
++            return n_tokens;
++        };
++
+         int32_t off_next = 0;
+         int32_t n_batch = llama_n_batch(ctx_tgt);
++        bool allow_pad = true;
+         for (int32_t off = 0; off < batch.size(); off = off_next) {
+             const int32_t n_tokens = std::min(n_batch, batch.size() - off);
++            int32_t pad_seq_id = -1;
+             try {
+                 scoped_timer t(t_decode, n_decode);
+                 // TODO @ngxson : maybe handle n_batch == 1 here instead of inside decode()
+ 
+                 batch.render(off, n_tokens);
++                int32_t n_bucket = n_tokens;
++                if (allow_pad) {
++                    n_bucket = rerank_pad_bucket(off, n_tokens, n_batch);
++                    if (n_bucket > n_tokens) {
++                        pad_seq_id = (int32_t) slots.size();
++                        // outputs, as llama makes every token of an embeddings batch; the server reads only the slots' outputs
++                        for (int32_t p = 0; p < n_bucket - n_tokens; ++p) {
++                            batch.view.add(0, p, pad_seq_id, true);
++                        }
++                    }
++                }
+                 bool ok = decode(n_batch, off);
++                if (pad_seq_id >= 0) {
++                    // the pad tokens must not outlive their decode
++                    llama_memory_t mem = llama_get_memory(ctx_tgt);
++                    llama_memory_seq_rm(mem, pad_seq_id, -1, -1);
++                    const llama_pos pad_pos_max = llama_memory_seq_pos_max(mem, pad_seq_id);
++                    SRV_DBG("rerank pad: off = %d, n_tokens = %d, n_bucket = %d, ok = %d, pad_pos_max = %d\n",
++                            off, n_tokens, n_bucket, ok ? 1 : 0, pad_pos_max);
++                    GGML_ASSERT(pad_pos_max == -1);
++                }
+ #ifdef DEBUG_TIMINGS
+                 llama_synchronize(ctx_tgt);
+ #endif
+@@ -3666,11 +3803,22 @@ private:
+ 
+                     // on successful decode, restore the original batch size
+                     n_batch = llama_n_batch(ctx_tgt);
++                    allow_pad = true;
+                 } else {
++                    if (pad_seq_id >= 0) {
++                        // retry without padding first under KV cache pressure
++                        SRV_WRN("rerank pad: decode failed with %d pad tokens, retrying without padding (off = %d, n_tokens = %d)\n",
++                                n_bucket - n_tokens, off, n_tokens);
++                        allow_pad = false;
++                        n_batch = llama_n_batch(ctx_tgt);
++                    }
+                     // try again with the updated n_batch
+                     continue;
+                 }
+             } catch (const std::exception & e) {
++                if (pad_seq_id >= 0) {
++                    llama_memory_seq_rm(llama_get_memory(ctx_tgt), pad_seq_id, -1, -1);
++                }
+                 SRV_ERR("decode() failed: %s\n", e.what());
+                 abort_all_slots("decode() failed: " + std::string(e.what()));
+                 break; // stop any further processing
+@@ -4719,8 +4867,8 @@ private:
+         }
+ 
+         bool has_output = false;
+-        for (int i = off; i < off + batch.view.size(); ++i) {
+-            has_output |= batch.tokens[i].output;
++        for (int i = 0; i < batch.view.size(); ++i) {
++            has_output |= batch.view.tokens[i].output;
+         }
+ 
+         // yield to the queue, so we can still handle metrics tasks while decoding
+@@ -4783,7 +4931,7 @@ private:
+             return false; // retry with the updated n_batch
+         } else {
+             // success, apply batch metrics
+-            metrics_post_decode(off, batch.view.size(), has_output);
++            metrics_post_decode(off, std::min(batch.size() - off, batch.view.size()), has_output);
+         }
+ 
+         // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
+diff --git a/tools/server/tests/unit/test_rerank.py b/tools/server/tests/unit/test_rerank.py
+index 18aac45..f4530d4 100644
+--- a/tools/server/tests/unit/test_rerank.py
++++ b/tools/server/tests/unit/test_rerank.py
+@@ -432,3 +432,144 @@ def test_rerank_graph_cache_eviction(monkeypatch, tmp_path):
+     assert any(state == "captured" for _, state in RE_GRAPH_EVICT.findall(log))
+     assert log.count("CUDA graph warmup complete") == 2 * len(GRAPH_DOCUMENTS)  # and captured again
+     assert "CUDA graph warmup reset" not in log
++
++
++# a causal rerank batch is padded to a bucket size so that its CUDA graph can be replayed; the debug lines need --verbose
++RE_PAD = re.compile(r"rerank pad: off = \d+, n_tokens = (\d+), n_bucket = (\d+), ok = (\d), pad_pos_max = (-?\d+)")
++
++
++def bucket_server(monkeypatch, log_path, env: dict) -> ServerProcess:
++    monkeypatch.delenv("LLAMA_RERANK_GRAPH_BUCKETS", raising=False)
++    return graph_server(monkeypatch, log_path, env)  # whose batch of 512 tokens holds the buckets up to 512
++
++
++def graph_buckets_line(server: ServerProcess) -> str:
++    found = re.search(r"rerank graph buckets: .*", startup_log(server))
++    return found.group(0) if found else ""
++
++
++def require_graph_buckets(server: ServerProcess):
++    # skip on builds that cannot pad, fail when a CUDA build with CUDA graphs does not pad with bucket_server's settings
++    line = graph_buckets_line(server)
++    if line != "rerank graph buckets: enabled":
++        with open(server.log_path) as f:
++            if cuda_graphs_listed(f.read()):
++                pytest.fail(f"{line or 'no rerank graph buckets line'} on a server with a CUDA device and CUDA graphs")
++        pytest.skip(line or "this server has no rerank graph buckets")
++
++
++def pads(log: str) -> list[tuple[int, int, int, int]]:
++    # (n_tokens, n_bucket, ok, pad_pos_max) of each padded decode
++    return [tuple(map(int, m)) for m in RE_PAD.findall(log)]
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_graph_buckets_on_off(monkeypatch, tmp_path):
++    # the pad tokens are a sequence of their own that is removed after each decode: the same prompt tokens are evaluated
++    # and counted, and the scores move only by the rounding of another batch shape
++    requests = [[doc] for doc in CAUSAL_DOCUMENTS] + [CAUSAL_DOCUMENTS]
++    runs = {}
++    for buckets in ("1", "0"):
++        server = bucket_server(monkeypatch, tmp_path / f"buckets-{buckets}.log", {"LLAMA_RERANK_GRAPH_BUCKETS": buckets})
++        server.start()
++        if buckets == "1":
++            require_graph_buckets(server)
++        results = []
++        for documents in requests:
++            n_before = prompt_tokens_processed(server)
++            scores, n_prompt = rerank(server, "Machine learning is", documents)
++            results.append((scores, n_prompt, prompt_tokens_processed(server) - n_before))
++        runs[buckets] = (results, read_log(server))
++
++    (padded, log_padded), (unpadded, log_unpadded) = runs["1"], runs["0"]
++    for (scores, n_prompt, n_processed), (scores_ref, n_prompt_ref, n_processed_ref) in zip(padded, unpadded):
++        assert n_prompt == n_prompt_ref
++        assert n_processed == n_processed_ref  # /metrics counts no pad token
++        assert_close_scores(scores, scores_ref)
++    found = pads(log_padded)
++    assert len(found) >= len(requests)  # every request has a batch shorter than n_batch
++    assert all(n_tokens < n_bucket and ok == 1 and pad_pos_max == -1 for n_tokens, n_bucket, ok, pad_pos_max in found)
++    assert "rerank graph buckets: disabled (LLAMA_RERANK_GRAPH_BUCKETS=0)" in log_unpadded
++    assert not RE_PAD.search(log_unpadded)
++    # pad tokens are outputs like the other tokens of the batch, so llama has no output flags to override
++    assert "not marked as outputs" not in after_first_task(log_padded)
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_graph_buckets_replay(monkeypatch, tmp_path):
++    # the four prompts, padded to the buckets 128, 192, 256 and 384, each three times in a row: each bucket shape runs
++    # directly, captures its CUDA graph and replays it, and all three requests compute the same scores
++    server = bucket_server(monkeypatch, tmp_path / "server.log", {"GGML_CUDA_GRAPH_DEBUG": "1"})
++    server.start()
++    require_graph_buckets(server)
++    first = {}
++    for document in GRAPH_DOCUMENTS:
++        for _ in range(3):
++            scores, _ = rerank(server, "Machine learning is", [document])
++            assert scores == first.setdefault(document, scores)
++    log = after_first_task(read_log(server))
++    assert {n_bucket for _, n_bucket, _, _ in pads(log)} == {128, 192, 256, 384}
++    assert log.count("CUDA graph warmup complete") == len(GRAPH_DOCUMENTS)
++    assert "CUDA graph warmup reset" not in log  # so the third request of a shape replays it
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++def test_rerank_graph_buckets_kv_fallback(monkeypatch, tmp_path):
++    # 768 KV cells and batches of 400 tokens: a prompt of 767 tokens is evaluated as 400 + 367 tokens. Padding the second
++    # batch to 384 tokens needs 400 + 384 > 768 cells, so that decode fails and the server repeats it without padding,
++    # which is the decode of a server without padding.
++    document = " ".join(["data"] * 692)
++    runs = {}
++    for buckets in ("1", "0"):
++        server = bucket_server(monkeypatch, tmp_path / f"buckets-{buckets}.log", {"LLAMA_RERANK_GRAPH_BUCKETS": buckets})
++        server.n_ctx = 768
++        server.n_batch = 400
++        server.n_ubatch = 400
++        server.n_slots = 1
++        server.start()
++        if buckets == "1":
++            require_graph_buckets(server)
++        runs[buckets] = (rerank(server, "Machine learning is", [document]), read_log(server))
++
++    ((scores, n_prompt), log_padded), ((scores_ref, n_prompt_ref), log_unpadded) = runs["1"], runs["0"]
++    assert n_prompt == n_prompt_ref == 767
++    assert "rerank pad: decode failed with 17 pad tokens, retrying without padding (off = 0, n_tokens = 367)" in log_padded
++    assert [(n_tokens, n_bucket, ok) for n_tokens, n_bucket, ok, _ in pads(log_padded)] == [(367, 384, 0)]
++    assert "retrying without padding" not in log_unpadded
++    assert scores == scores_ref
++
++
++@pytest.mark.heavy
++@pytest.mark.slow
++@pytest.mark.parametrize("n_gpu_layer,kv_unified,env,reason", [
++    (None, True, {}, None),  # every layer on the GPU: padding is on
++    ("0", True, {}, "model or KV cache not fully offloaded"),  # a string: ServerProcess passes no --n-gpu-layers for 0
++    (None, True, {"LLAMA_ARG_DEVICE": "none"}, "no CUDA device selected"),
++    (None, True, {"GGML_CUDA_DISABLE_GRAPHS": "1"}, "CUDA graphs disabled"),
++    (None, False, {}, "KV cache not unified"),
++])
++def test_rerank_graph_buckets_guard(monkeypatch, tmp_path, n_gpu_layer, kv_unified, env, reason):
++    # pad tokens only pay off when every layer and the KV cache run on a CUDA device with CUDA graphs
++    server = bucket_server(monkeypatch, tmp_path / "server.log", env)
++    server.n_gpu_layer = n_gpu_layer
++    server.kv_unified = kv_unified
++    server.start()
++    rerank(server, "Machine learning is", CAUSAL_DOCUMENTS[:1])
++    rerank(server, "Machine learning is", CAUSAL_DOCUMENTS)
++    log = read_log(server)
++    # the guard checks the backend first: a Metal or CPU build lists no CUDA device at startup, and a CUDA build
++    # without CUDA graphs (-DGGML_CUDA_GRAPHS=OFF) lacks USE_GRAPHS in its system info
++    if not re.search(r"- CUDA\d+ +: ", log):
++        reason = "no CUDA device"
++    elif not cuda_graphs_listed(log):
++        reason = "CUDA graphs disabled"
++    line = re.search(r"rerank graph buckets: (enabled|disabled \((.*)\))", log)
++    if reason is None:
++        assert line.group(1) == "enabled"
++        assert RE_PAD.search(log)
++    else:
++        assert line.group(2) == reason
++        assert not RE_PAD.search(log)

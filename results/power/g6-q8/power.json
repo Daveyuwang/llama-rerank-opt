@@ -1,0 +1,86 @@
+{
+  "sampler": "nvidia-smi",
+  "interval_ms": 100,
+  "load_seconds": 25.092000007629395,
+  "requests": 338,
+  "qps": 13.470428817839503,
+  "documents_per_s": 431.0537221708641,
+  "latency": {
+    "32": {
+      "requests": 338,
+      "p50_ms": 74.91970050000418,
+      "p95_ms": 127.1741949999523
+    }
+  },
+  "idle_samples": 148,
+  "idle_samples_expected": 150,
+  "active_samples": 228,
+  "active_samples_expected": 231,
+  "idle": {
+    "w": 46.516554054054055,
+    "temp_c": 42.182432432432435,
+    "sm_mhz": 1247.7567567567567
+  },
+  "active": {
+    "w": 251.86570175438595,
+    "temp_c": 56.98245614035088,
+    "sm_mhz": 2805.4780701754385
+  },
+  "problems": [],
+  "p_idle_w": 46.516554054054055,
+  "p_active_w": 251.86570175438595,
+  "p_active_sd_w": 16.725134461437218,
+  "mj_per_request": 18697.675119356907,
+  "mj_per_request_incremental": 15244.440283027861,
+  "mj_per_document": 584.3023474799033,
+  "mj_per_document_incremental": 476.38875884462067,
+  "timeline": [
+    {
+      "start_s": 0.0,
+      "end_s": 25.092000007629395,
+      "requests": 338,
+      "p50_ms": 74.91970050000418,
+      "p95_ms": 127.1741949999523,
+      "w": 249.73834677419356,
+      "temp_c": 56.58870967741935,
+      "sm_mhz": 2767.9032258064517
+    }
+  ],
+  "memory": {
+    "llama_buffers_mib": {
+      "model/CPU_Mapped": 157.37,
+      "model/CUDA0": 603.87,
+      "output/CUDA_Host": 19.22,
+      "KV/CUDA0": 3584.0,
+      "compute/CUDA0": 239.7,
+      "compute/CUDA_Host": 166.63,
+      "kv_summary": {
+        "mib": 3584.0,
+        "cells": 32768,
+        "type_k": "f16",
+        "k_mib": 1792.0,
+        "type_v": "f16",
+        "v_mib": 1792.0
+      },
+      "exit/CUDA0 (RTX 5080)": {
+        "total": 16275,
+        "free": 10463,
+        "self": 4427,
+        "model": 603,
+        "context": 3584,
+        "compute": 239,
+        "unaccounted": 1384
+      },
+      "exit/Host": {
+        "self": 323,
+        "model": 157,
+        "context": 0,
+        "compute": 166
+      }
+    },
+    "host_peak_rss_mib": 967.68359375,
+    "device_wide_used_before_mib": 3805.0,
+    "device_wide_used_peak_mib": 9024.0,
+    "device_wide_delta_peak_mib": 5219.0
+  }
+}
