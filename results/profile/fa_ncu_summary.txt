@@ -1,0 +1,66 @@
+=== NCU: stock / multiseq_prefix (clock=none replay=kernel) ===
+=== NCU: stock / short_causal (clock=none replay=kernel) ===
+=== NCU: stock / long_causal (clock=none replay=kernel) ===
+=== NCU: 0003 / multiseq_prefix (clock=none replay=kernel) ===
+=== NCU: 0003 / short_causal (clock=none replay=kernel) ===
+=== NCU: 0003 / long_causal (clock=none replay=kernel) ===
+=== NCU: all / multiseq_prefix (clock=none replay=kernel) ===
+=== NCU: all / short_causal (clock=none replay=kernel) ===
+=== NCU: all / long_causal (clock=none replay=kernel) ===
+=== NCU Hardware Counters (median across captured launches, units: us, MB=1e6B, %=pct of peak) ===
+shape           build  kern   n |  grid reg       us | DRAM_MB DRAM%   L2_MB L2msMB   L2% L2hit |   SM% TCcyc TCins  Occ% SMbal  InstM
+---------------------------------------------------------------------------------------------------------------------------------------
+multiseq_prefix stock  scan   3 |    64  48     9.25 |    4.75  53.5    4.85   4.72  21.6   1.7 |   3.6   0.0   0.0   8.1  47.6   0.29
+multiseq_prefix stock  main   3 |   168 255   339.26 |   33.81  10.4  497.65  55.64  31.0  88.6 |  43.2  66.6  44.6  15.4  65.4  51.78
+multiseq_prefix stock  fixup  3 | 10752  38    14.62 |   10.69  76.5   16.48  10.65  30.5  35.1 |  64.2   0.0   0.0  85.8  99.3   8.60
+multiseq_prefix 0003   scan   3 |    64  56    14.75 |    8.90  63.0    9.04   8.79  25.3   2.2 |   4.3   0.0   0.0   8.5  63.9   0.58
+multiseq_prefix 0003   main   3 |   168 255   172.54 |   39.57  23.9  270.30  52.66  33.0  80.0 |  41.7  53.1  35.3  15.8  79.7  28.56
+multiseq_prefix 0003   fixup  3 | 10752  38    14.62 |   10.87  77.4   16.44  10.65  30.4  35.2 |  64.0   0.0   0.0  85.6  99.1   8.60
+multiseq_prefix all    scan   4 |    64  56    14.21 |    9.07  66.7    9.17   8.79  25.8   2.2 |   4.4   0.0   0.0   8.2  64.5   0.58
+multiseq_prefix all    main   5 |   512 255   151.90 |   45.77  31.4  259.33  47.22  36.4  80.9 |  47.3  56.4  37.5  15.8  89.1  27.27
+short_causal    stock  scan   3 |    64  48     8.99 |    5.24  60.4    4.96   4.72  22.0   1.6 |   3.7   0.0   0.0   8.5  47.1   0.29
+short_causal    stock  main   3 |   168 255   308.38 |   42.71  14.4  417.27  53.53  28.6  87.0 |  39.1  63.5  42.4  15.6  62.1  43.57
+short_causal    stock  fixup  3 | 10752  38    15.81 |   12.26  81.0   16.52  10.65  28.3  35.0 |  60.2   0.0   0.0  83.9  98.5   8.60
+short_causal    0003   scan   3 |    64  56     9.82 |    5.71  63.3    5.93   5.64  24.7   3.5 |   4.2   0.0   0.0   8.1  60.3   0.38
+short_causal    0003   main   3 |   168 255   312.32 |   49.97  16.7  418.01  53.54  28.2  86.8 |  38.5  62.8  42.0  15.6  62.2  43.56
+short_causal    0003   fixup  3 | 10752  38    15.10 |   11.30  78.5   16.59  10.65  30.1  34.9 |  61.8   0.0   0.0  89.2  99.0   8.60
+short_causal    all    scan   4 |    64  56    10.11 |    5.87  61.9    6.03   5.64  23.9   3.3 |   4.1   0.0   0.0   8.4  60.8   0.38
+short_causal    all    main   5 |   512 255   238.82 |   39.94  17.4  410.06  48.12  36.6  87.5 |  51.2  66.0  43.9  15.4  78.8  42.49
+long_causal     stock  scan   2 |    64  48     8.88 |    5.11  60.3    4.91   4.72  22.4   1.7 |   3.8   0.0   0.0   7.9  49.2   0.29
+long_causal     stock  main   2 |   168 255  1091.15 |  163.32  15.6 2345.56 162.79  46.0  93.0 |  70.2  79.1  53.3  14.9  89.1 240.50
+long_causal     stock  fixup  2 | 10752  38    15.66 |   12.13  80.8   16.56  10.65  28.6  34.9 |  60.0   0.0   0.0  88.2  98.2   8.60
+long_causal     0003   scan   2 |    64  56    12.05 |    6.13  53.2    6.13   5.82  20.3   3.3 |   4.1   0.0   0.0   7.6  60.0   0.47
+long_causal     0003   main   2 |   168 255  1102.18 |  170.16  16.1 2352.93 154.18  45.7  93.0 |  69.4  78.5  53.0  15.0  88.6 240.10
+long_causal     0003   fixup  2 | 10752  38    15.92 |   12.69  83.3   16.45  10.65  28.2  35.2 |  59.0   0.0   0.0  84.0  98.7   8.60
+long_causal     all    scan   2 |    64  56    11.87 |    6.00  52.9    6.31   5.82  20.7   3.1 |   4.2   0.0   0.0   7.3  61.0   0.47
+long_causal     all    main   2 |   168 255  1095.60 |  123.49  11.8 2347.32 114.99  45.8  94.8 |  69.7  78.6  53.0  15.0  88.8 240.10
+long_causal     all    fixup  2 | 10752  38    14.99 |   10.78  75.0   16.48  10.65  29.7  35.1 |  62.4   0.0   0.0  85.1  98.9   8.60
+
+=== NCU Warp Stalls (avg warps stalled per active issue cycle; ratio = cycles/inst) ===
+shape           build  kern  |  long_sb short_sb     wait  barrier     math      mio       lg  not_sel    drain
+---------------------------------------------------------------------------------------------------------------
+multiseq_prefix stock  scan  |     9.06     0.21     0.72     0.15     0.11     0.00     0.09     0.00     0.01
+multiseq_prefix stock  main  |     1.58     0.34     1.77     0.17     2.03     0.15     0.01     0.14     0.00
+multiseq_prefix stock  fixup |     4.77     1.21     3.27     0.00     0.86     0.17     0.00     2.15     0.13
+multiseq_prefix 0003   scan  |     8.57     0.25     0.86     2.26     0.11     0.00     0.12     0.00     0.00
+multiseq_prefix 0003   main  |     2.78     0.40     1.79     0.17     1.71     0.15     0.01     0.14     0.00
+multiseq_prefix 0003   fixup |     4.80     1.21     3.27     0.00     0.87     0.17     0.00     2.20     0.13
+multiseq_prefix all    scan  |     8.25     0.26     0.86     2.29     0.11     0.00     0.12     0.00     0.00
+multiseq_prefix all    main  |     2.53     0.41     1.81     0.19     1.74     0.14     0.01     0.13     0.00
+short_causal    stock  scan  |     8.09     0.21     0.72     0.13     0.11     0.00     0.07     0.00     0.01
+short_causal    stock  main  |     1.82     0.35     1.78     0.17     1.96     0.15     0.01     0.14     0.00
+short_causal    stock  fixup |     5.20     1.22     3.27     0.00     0.83     0.17     0.00     2.15     0.13
+short_causal    0003   scan  |     8.04     0.26     0.89     1.20     0.11     0.00     0.16     0.00     0.01
+short_causal    0003   main  |     1.89     0.36     1.78     0.18     1.97     0.16     0.01     0.14     0.00
+short_causal    0003   fixup |     5.17     1.21     3.27     0.00     0.86     0.17     0.00     2.16     0.13
+short_causal    all    scan  |     8.07     0.26     0.89     1.17     0.11     0.00     0.16     0.00     0.01
+short_causal    all    main  |     1.75     0.36     1.80     0.17     1.92     0.15     0.01     0.13     0.00
+long_causal     stock  scan  |     8.31     0.21     0.72     0.14     0.11     0.00     0.14     0.00     0.01
+long_causal     stock  main  |     0.59     0.28     1.74     0.15     2.42     0.15     0.01     0.16     0.00
+long_causal     stock  fixup |     4.86     1.21     3.26     0.00     0.86     0.17     0.00     2.20     0.13
+long_causal     0003   scan  |     6.82     0.39     1.27     1.02     0.09     0.00     0.12     0.00     0.00
+long_causal     0003   main  |     0.61     0.28     1.75     0.16     2.44     0.17     0.01     0.16     0.00
+long_causal     0003   fixup |     4.84     1.21     3.26     0.00     0.86     0.17     0.00     2.17     0.13
+long_causal     all    scan  |     6.99     0.37     1.27     1.00     0.09     0.00     0.12     0.00     0.00
+long_causal     all    main  |     0.62     0.28     1.75     0.16     2.44     0.17     0.01     0.16     0.00
+long_causal     all    fixup |     4.78     1.21     3.26     0.00     0.85     0.17     0.00     2.19     0.13

@@ -576,8 +576,70 @@ Three findings stand out:
   In the single recorded `kv=8192` launch, the scan is 3.87 us slower and the main kernel 10.76 us slower than stock
   (+14.7 us in total). Over the rotated repetitions of section 4.8 the FA time at 8192 x 2048 changed by
   +0.8% [+0.0, +1.7].
-  Hardware-counter metrics via Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) require enabling GPU Performance
-  Counters for all users in the Windows NVIDIA Control Panel (`ERR_NVGPUCTRPERM` under WSL2; see section 7).
+- **FA hardware-counter attribution (`results/profile/fa_ncu_summary.txt`, `MODE=ncu scripts/ncu_fa.sh`).** Nsight
+  Compute 2026.4.0 (`--clock-control none --replay-mode kernel --cache-control all --launch-skip 3 --launch-count 9`,
+  graph node profiling enabled) profiled `stock` (`b94959a` + 0003 test cases), `0003` alone (`b94959a` + 0003), and
+  `all` (`0003 + 0004`, using the `graph6` build whose FA CUDA headers match the published 0003 and 0004 patches
+  byte-for-byte; all three compiled with GCC 14.4, CUDA 13.0 and `120a-real` in Release mode). Values are medians over
+  2 to 5 steady-state launches per kernel. `L2` is `lts__t_bytes.sum` (1 MB = 10^6 bytes), `TEX L2 miss` is
+  `lts__t_sectors_srcunit_tex_lookup_miss.sum * 32`, `DRAM` is `dram__bytes.sum`, `SM%` is
+  `sm__throughput.avg.pct_of_peak_sustained_elapsed`, `TC cyc / inst` are
+  `sm__pipe_tensor_cycles_active` and `sm__inst_executed_pipe_tensor` (% of peak active), `Occ%` is
+  `sm__warps_active.avg.pct_of_peak_sustained_active`, `SM bal` is `sm__cycles_active.avg / max`, and stalls are
+  `smsp__average_warps_issue_stalled_*_per_issue_active.ratio` (warps stalled per active issue cycle):
+
+  **Main FA kernel (`flash_attn_ext_f16`, 255 regs/thread, 38,400 B shared mem/block, register limit 2 blocks/SM = 16.7% theoretical occupancy in all builds):**
+
+| Shape | Build | Grid | Time (us) | DRAM (MB) | L2 (MB) | TEX L2 miss (MB) | L2 hit | SM% | TC cyc / inst | Occ% | SM bal | Warp inst (M) | Stalls: `long_sb` / `wait` / `math` / `bar` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |
+| `kv=2304, seqs=9, pre=96` | stock | 168 | 339.26 | 33.81 | 497.65 | 55.64 | 88.6% | 43.2% | 66.6% / 44.6% | 15.4% | 65.4% | 51.78 | 1.58 / 1.77 / 2.03 / 0.17 |
+| `kv=2304, seqs=9, pre=96` | 0003 | 168 | 172.54 | 39.57 | 270.30 | 52.66 | 80.0% | 41.7% | 53.1% / 35.3% | 15.8% | 79.7% | 28.56 | 2.78 / 1.79 / 1.71 / 0.17 |
+| `kv=2304, seqs=9, pre=96` | all | 512 | 151.90 | 45.77 | 259.33 | 47.22 | 80.9% | 47.3% | 56.4% / 37.5% | 15.8% | 89.1% | 27.27 | 2.53 / 1.81 / 1.74 / 0.19 |
+| `kv=2048, seqs=1, pre=0` | stock | 168 | 308.38 | 42.71 | 417.27 | 53.53 | 87.0% | 39.1% | 63.5% / 42.4% | 15.6% | 62.1% | 43.57 | 1.82 / 1.78 / 1.96 / 0.17 |
+| `kv=2048, seqs=1, pre=0` | 0003 | 168 | 312.32 | 49.97 | 418.01 | 53.54 | 86.8% | 38.5% | 62.8% / 42.0% | 15.6% | 62.2% | 43.56 | 1.89 / 1.78 / 1.97 / 0.18 |
+| `kv=2048, seqs=1, pre=0` | all | 512 | 238.82 | 39.94 | 410.06 | 48.12 | 87.5% | 51.2% | 66.0% / 43.9% | 15.4% | 78.8% | 42.49 | 1.75 / 1.80 / 1.92 / 0.17 |
+| `kv=8192, seqs=1, pre=0` | stock | 168 | 1091.15 | 163.32 | 2345.56 | 162.79 | 93.0% | 70.2% | 79.1% / 53.3% | 14.9% | 89.1% | 240.50 | 0.59 / 1.74 / 2.42 / 0.15 |
+| `kv=8192, seqs=1, pre=0` | 0003 | 168 | 1102.18 | 170.16 | 2352.93 | 154.18 | 93.0% | 69.4% | 78.5% / 53.0% | 15.0% | 88.6% | 240.10 | 0.61 / 1.75 / 2.44 / 0.16 |
+| `kv=8192, seqs=1, pre=0` | all | 168 | 1095.60 | 123.49 | 2347.32 | 114.99 | 94.8% | 69.7% | 78.6% / 53.0% | 15.0% | 88.8% | 240.10 | 0.62 / 1.75 / 2.44 / 0.16 |
+
+  **Scan (`flash_attn_mask_to_KV_max`, grid 64) and stream-k fixup (`flash_attn_stream_k_fixup_general`, grid 10,752, 38 regs, 84% to 89% occupancy):**
+  - On `kv=2304, seqs=9, pre=96`, 0003 alone cuts `main` L2 traffic by 45.7% (497.65 to 270.30 MB) and executed warp
+    instructions by 44.8% (51.78M to 28.56M), while raising SM load balance from 65.4% to 79.7%. Removing redundant
+    masked K/V re-reads that hit in L2 (and dropping rotation on tiles with holes) lowers the L2 hit rate from 88.6% to
+    80.0%, shifts `long_scoreboard` stall up from 1.58 to 2.78 warps/issue, and lowers active Tensor Pipe duty cycle
+    from 66.6% to 53.1% because fixed prologue and cold-Q loads amortize over fewer K/V iterations; total kernel work
+    still falls by nearly half. Adding 0004 (`all`) switches `grid` from 168 to 512, eliminates `fixup` (saving
+    14.62 us, 16.44 MB L2, 10.65 MB TEX L2 miss, 10.87 MB DRAM and 8.60M warp instructions), cuts `main` TEX L2 misses
+    by another 5.44 MB (no `dst_meta` fixup buffer writes), raises SM balance to 89.1% and SM throughput from 41.7% to
+    47.3%, and lowers `long_scoreboard` stall to 2.53. Over `scan + main + fixup`, `all` cuts total L2 traffic by
+    48.3% (518.98 to 268.50 MB) and TEX L2 miss bytes by 21.1% (71.01 to 56.01 MB).
+  - On `kv=2048, seqs=1, pre=0`, 0003 alone leaves `main` unchanged (L2 417.27 vs 418.01 MB, TEX L2 miss 53.53 vs
+    53.54 MB, warp instructions 43.57M vs 43.56M, SM balance 62.1% vs 62.2%), isolating 0004. Whole tiles (`all`) raise
+    SM balance from 62.1% to 78.8%, directly verifying the stream-k imbalance model in section 5 (mean 110 / max 196 =
+    56.1% block balance). Elapsed SM throughput rises from 39.1% to 51.2% (+31% relative), active Tensor Pipe cycles
+    rise from 63.5% to 66.0%, `fixup` disappears (saving 15.81 us, 16.52 MB L2, 10.65 MB TEX L2 miss and 8.60M
+    instructions), and `main` TEX L2 misses drop by 5.41 MB (53.53 to 48.12 MB). Achieved occupancy stays at the same
+    register-limited ceiling (15.4% to 15.8% against 16.7% theoretical at 255 regs/thread).
+  - On `kv=8192, seqs=1, pre=0`, `stock`, `0003` and `all` launch the same stream-k grid (168) with identical
+    registers (255), shared memory (38,400 B), achieved occupancy (14.9% to 15.0%), SM balance (88.6% to 89.1%), and
+    total L2 volume (2,345.6 to 2,352.9 MB). Both patched builds execute 0.17% fewer warp instructions than stock
+    (240.10M vs 240.50M), yet SM throughput dips 0.5 to 0.8 percentage points (70.2% to 69.4% and 69.7%), active Tensor
+    Pipe cycles dip 0.5 to 0.6 points (79.1% to 78.5% and 78.6%), and `long_scoreboard`, `wait`, `barrier`, `math` and
+    `mio` stalls each increase by 0.01 to 0.02 warps/issue. That confirms section 4.8: the main-kernel share of the
+    +0.8% cost comes from slightly lower issue efficiency around the added call-site logic rather than register spills,
+    occupancy loss, or extra L2 traffic. The scan kernel adds the remaining cost (8.88 to 11.87 and 12.05 us at
+    `kv=8192`, and 9.25 to 14.21 and 14.75 us at `kv=2304`), as registers rise from 48 to 56, shared memory from 1,152
+    to 1,280 B, L2 reads from 4.91 to 6.13 and 6.31 MB (4.85 to 9.04 and 9.17 MB at `kv=2304`), warp instructions from
+    0.29M to 0.47M (0.58M at `kv=2304`), and `barrier` stall from 0.14 to 1.00 and 1.02 (0.15 to 2.26 and 2.29 at
+    `kv=2304`) from the added `__syncthreads()` bitmap passes.
+  - Note on `dram__bytes.sum` under `--cache-control all`: NCU flushes the RTX 5080's 64 MB L2 cache before every
+    kernel replay, so cold reads of `Q`, `K`, `V`, `mask` and `dst` (~50 to 53 MB for `kv=2048/2304`) hit DRAM on every
+    build regardless of K/V reuse, and `dram__bytes.sum` is a device-wide counter that varies by 10 to 20 MB between
+    launches on a shared Windows WDDM desktop GPU (and at `kv=8192`, where the ~101 MB working set exceeds L2, capacity
+    misses also shift between 115 and 163 MB between runs). The kernel's own memory work is therefore read from
+    `lts__t_bytes.sum` and `lts__t_sectors_srcunit_tex_lookup_miss.sum`, which stay repeatable to 0.1% on the in-L2
+    shapes. [NCU summary](../results/profile/fa_ncu_summary.txt) ·
+    [Raw CSVs and settings](../results/profile/fa_ncu_csvs.tar.gz)
 
 ### 4.11 Shape-bucketed CUDA Graph replay (five patches)
 
@@ -1072,10 +1134,6 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   [edge.md](edge.md#apple-silicon) are scripted but were not run for this report. Power is board power from
   `nvidia-smi` in one 25-second window per configuration. The importance matrix of the 4-bit models came from dev
   prompts whose candidate tools also appear in the held-out half (section 4.15).
-- Hardware-counter profiling of the FA kernels with Nsight Compute (`scripts/ncu_fa.sh`, `MODE=ncu`) is blocked in
-  this WSL2 environment by `ERR_NVGPUCTRPERM` until "Allow access to the GPU performance counter to all users" is
-  enabled in the Windows NVIDIA Control Panel and WSL2 is restarted. `MODE=nsys` supplies the per-kernel timing
-  breakdown in section 4.10.
 
 ## 8. Reproducing the numbers
 
