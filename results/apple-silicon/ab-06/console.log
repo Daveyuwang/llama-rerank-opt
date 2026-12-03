@@ -1,0 +1,33 @@
+== session 1: stock
+{"n": 1, "batches": 100, "p50_ms": 34.56008349999706, "p95_ms": 51.419459000001666, "candidates_per_active_second": 27.114955786727492, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 289.1583124999997, "p95_ms": 381.2193330000042, "candidates_per_active_second": 32.08896012274716, "ndcg10": 0.8824477383662186}
+{"n": 32, "batches": 100, "p50_ms": 1248.9691665000003, "p95_ms": 1505.7738339999958, "candidates_per_active_second": 31.066885626150334, "ndcg10": 0.7576567128213356}
+prompt tokens processed in the measured rounds: 898150 (the server prints the counter with 6 significant digits)
+== session 1: patched
+{"n": 1, "batches": 100, "p50_ms": 36.240145499995435, "p95_ms": 57.40145800000107, "candidates_per_active_second": 25.918937870208968, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 147.40914599999934, "p95_ms": 302.2348749999999, "candidates_per_active_second": 48.90638084205857, "ndcg10": 0.8824477383662186}
+{"n": 32, "batches": 100, "p50_ms": 627.9490209999992, "p95_ms": 1233.7403340000037, "candidates_per_active_second": 47.38508303960924, "ndcg10": 0.7576567128213356}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: patched
+{"n": 1, "batches": 100, "p50_ms": 37.69493749999553, "p95_ms": 56.97350000000512, "candidates_per_active_second": 24.83056907747304, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 152.62022900000005, "p95_ms": 303.13070799999764, "candidates_per_active_second": 48.303879717932354, "ndcg10": 0.8824477383662186}
+{"n": 32, "batches": 100, "p50_ms": 623.6127085000005, "p95_ms": 1297.5992500000048, "candidates_per_active_second": 45.95871022210858, "ndcg10": 0.7576567128213356}
+prompt tokens processed in the measured rounds: 550964 
+== session 2: stock
+{"n": 1, "batches": 100, "p50_ms": 39.00227049999927, "p95_ms": 59.68537500000082, "candidates_per_active_second": 24.167752478470724, "ndcg10": null}
+{"n": 8, "batches": 100, "p50_ms": 314.97147949999516, "p95_ms": 421.8910419999986, "candidates_per_active_second": 29.27673942677026, "ndcg10": 0.8824477383662186}
+{"n": 32, "batches": 100, "p50_ms": 1366.0704379999993, "p95_ms": 1706.8942500000048, "candidates_per_active_second": 28.0778209602809, "ndcg10": 0.7576567128213356}
+prompt tokens processed in the measured rounds: 898150 (the server prints the counter with 6 significant digits)
+== stock -> patched
+A = stock.jsonl
+B = patched.jsonl
+  N scope      A P50   B P50   A P95   B P95  P95 chg            95% CI thru chg max|ds| p95|ds|  top1   dNDCG
+  1 all         37.2    37.2    57.0    57.3     0.5% [  -4.5%,   6.5%]    -0.8%  0.0000  0.0000  1.00        
+  1 metatool    30.9    31.6    49.9    50.0     0.3% [ -17.2%,   6.6%]     0.3%  0.0000  0.0000  1.00        
+  1 apibank     48.1    49.2    58.2    61.4     5.5% [  -4.5%,   7.1%]    -1.5%  0.0000  0.0000  1.00        
+  8 all        293.5   152.6   410.8   303.1   -26.2% [ -28.8%, -21.1%]    58.7%  0.0025  0.0002  1.00  0.0000
+  8 metatool   158.1    68.5   339.0    91.6   -73.0% [ -76.2%, -56.7%]   162.4%  0.0025  0.0001  1.00  0.0000
+  8 apibank    338.2   256.4   427.5   307.9   -28.0% [ -29.2%, -23.5%]    31.9%  0.0014  0.0003  1.00  0.0000
+ 32 all       1292.0   623.6  1653.3  1276.6   -22.8% [ -25.0%, -19.5%]    58.2%  0.0043  0.0001  1.00  0.0000
+ 32 metatool   623.7   211.5  1373.5   262.0   -80.9% [ -82.6%, -65.8%]   230.5%  0.0043  0.0000  1.00  0.0000
+ 32 apibank   1444.1  1141.8  1706.9  1318.0   -22.8% [ -27.0%, -19.9%]    25.8%  0.0043  0.0002  1.00  0.0000

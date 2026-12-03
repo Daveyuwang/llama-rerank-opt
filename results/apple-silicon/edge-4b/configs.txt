@@ -1,0 +1,4 @@
+metal-stock-4b-q8      ~/llama-rerank-opt/llama.cpp-stock/build/bin/llama-server ~/llama-rerank-opt/models/qwen3-reranker-4b-q8_0.gguf
+metal-patch-4b-q8      ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-4b-q8_0.gguf
+metal-patch-4b-q4km    ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-4b-q4_k_m.gguf
+metal-patch-4b-q4km-q8kv ~/llama-rerank-opt/llama.cpp/build/bin/llama-server     ~/llama-rerank-opt/models/qwen3-reranker-4b-q4_k_m.gguf CTK=q8_0 CTV=q8_0

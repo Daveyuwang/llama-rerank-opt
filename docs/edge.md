@@ -2,9 +2,9 @@
 
 These scripts check whether a llama-server build, model file and KV cache type still rank like a reference, and
 measure what the configuration costs in latency, power and memory. They are written for Linux or WSL2 with an NVIDIA
-GPU, Linux CPU-only builds, and macOS (Metal or CPU, the system `/bin/bash` 3.2 and Python 3.9 or newer); only the
-RTX 5080 runs were carried out for the report. Their results are in
-[sections 4.15 and 4.16 of the report](report.md#415-weight-and-kv-cache-quantization).
+GPU, Linux CPU-only builds, and macOS (Metal or CPU, the system `/bin/bash` 3.2 and Python 3.9 or newer). The RTX 5080
+results are in [sections 4.15 and 4.16 of the report](report.md#415-weight-and-kv-cache-quantization), and the Apple M5
+Metal and CPU results are in [section 4.17](report.md#417-apple-silicon-m5-metal-and-cpu).
 
 All scripts need the workload file (`data/cases.jsonl`, see the [README](../README.md#try-it)) and a reranker GGUF.
 `edge_regression.sh`, `power_window.sh` and `quant_matrix.sh run` write a `settings.txt` with the hashes of the

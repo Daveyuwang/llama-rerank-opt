@@ -1,0 +1,15 @@
+ref  = ~/llama-rerank-opt/results/quant/matrix/c1/stock.jsonl
+cand = ~/llama-rerank-opt/runs/m5-edge-06/metal-patch-q4km.jsonl
+  N scope    queries rounds  top1 flips decis. max|ds| p95|ds| max|dlg| p95|dlg|    dNDCG            95% CI tau_b ref max|ds| ref max|dlg| ref unstable
+  1 all           20   20/3  1.00     0      0  0.0720  0.0691    2.009    1.600        -                 -     -      0.0000        0.000            0
+  1 metatool      10   20/3  1.00     0      0  0.0040  0.0040    0.819    0.819        -                 -     -      0.0000        0.000            0
+  1 apibank       10   20/3  1.00     0      0  0.0720  0.0720    2.009    2.009        -                 -     -      0.0000        0.000            0
+  8 all           20   20/3  0.90     2      1  0.1696  0.0580    2.049    1.447  +0.0144 [-0.0111,+0.0576] 0.836      0.0070        0.057            0
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_69, reference margin 0.796 logit, decisive
+      flip metatool_which_query_80: metatool_which_tool_117 -> metatool_which_tool_199, reference margin 0.394 logit, near tie
+  8 metatool      10   20/3  0.90     1      0  0.1072  0.0109    1.884    0.917  +0.0400 [+0.0000,+0.1169] 0.771      0.0070        0.054            0
+  8 apibank       10   20/3  0.90     1      1  0.1696  0.0717    2.049    1.575  -0.0113 [-0.0287,+0.0028] 0.900      0.0026        0.057            0
+ 32 all           20   20/3  0.95     1      1  0.5413  0.0190    3.438    1.576  +0.0079 [-0.0118,+0.0337] 0.813      0.0256        0.135            0
+      flip apibank_query_64: apibank_tool_60 -> apibank_tool_69, reference margin 0.737 logit, decisive
+ 32 metatool      10   20/3  1.00     0      0  0.1033  0.0012    2.156    1.041  +0.0098 [+0.0000,+0.0293] 0.775      0.0148        0.129            0
+ 32 apibank       10   20/3  0.90     1      1  0.5413  0.0432    3.438    1.728  +0.0060 [-0.0297,+0.0529] 0.852      0.0256        0.135            0

@@ -1,0 +1,9 @@
+metal-stock-f16   ~/llama-rerank-opt/llama.cpp-stock/build/bin/llama-server ~/llama-rerank-opt/models/qwen3-reranker-0.6b-f16.gguf
+metal-patch-f16   ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-f16.gguf
+metal-stock-q8    ~/llama-rerank-opt/llama.cpp-stock/build/bin/llama-server ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q8_0.gguf
+metal-patch-q8    ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q8_0.gguf
+metal-patch-q8kv  ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q8_0.gguf CTK=q8_0 CTV=q8_0
+metal-patch-q4km  ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q4_k_m.gguf
+metal-patch-q4ctl ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q4_k_m-noimatrix-q8head.gguf
+metal-patch-iq4xs ~/llama-rerank-opt/llama.cpp/build/bin/llama-server       ~/llama-rerank-opt/models/qwen3-reranker-0.6b-iq4_xs.gguf
+cpu-patch-q8      ~/llama-rerank-opt/llama.cpp/build-cpu/bin/llama-server   ~/llama-rerank-opt/models/qwen3-reranker-0.6b-q8_0.gguf

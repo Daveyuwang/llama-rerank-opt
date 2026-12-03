@@ -1,0 +1,35 @@
+sampler=powermetrics interval_ms=200 partition=holdout sizes=32
+settle=10 idle=15 load=120 trim=1
+server_args=--reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16 --host 127.0.0.1 -np 32 -kvu -b 8192 -ub 2048
+model=~/llama-rerank-opt/models/qwen3-reranker-4b-q8_0.gguf
+0180700fd4c8f956d62190db04ee237abce5370a2eeb04190c87c0e5806ce3eb  ~/llama-rerank-opt/llama.cpp-stock/build/bin/llama-server
+5d6e608a89b8a74e2dbad431c025b802e683cfa87203e2558e9d2057a159a5c5  ~/llama-rerank-opt/models/qwen3-reranker-4b-q8_0.gguf
+e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020  ~/llama-rerank-opt/data/cases.jsonl
+version: 1.0.0-dev (build 12557, commit b94959a64)
+built with AppleClang 21.0.0.21000101 for Darwin arm64
+Available devices:
+  MTL0: Apple M5 (18186 MiB, 18185 MiB free)
+  BLAS: Accelerate (0 MiB, 0 MiB free)
+Darwin 25.6.0 arm64
+ProductName:		macOS
+ProductVersion:		26.6.2
+BuildVersion:		25G83
+hw.model: Mac17,4
+machdep.cpu.brand_string: Apple M5
+hw.memsize: 25769803776
+hw.perflevel0.physicalcpu: 4
+hw.perflevel1.physicalcpu: 6
+      Model Name: MacBook Air
+      Model Identifier: Mac17,4
+      Chip: Apple M5
+      Total Number of Cores: 10 (4 Super and 6 Efficiency)
+      Memory: 24 GB
+      Total Number of Cores: 10
+      Metal Support: Metal 4
+Now drawing from 'AC Power'
+ lowpowermode         0
+Now drawing from 'AC Power'
+ lowpowermode         0
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

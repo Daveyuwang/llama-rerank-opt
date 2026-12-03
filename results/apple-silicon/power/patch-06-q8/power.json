@@ -1,0 +1,128 @@
+{
+  "sampler": "powermetrics",
+  "interval_ms": 200,
+  "load_seconds": 25.28499984741211,
+  "requests": 43,
+  "qps": 1.7006130219297193,
+  "documents_per_s": 54.41961670175102,
+  "latency": {
+    "32": {
+      "requests": 43,
+      "p50_ms": 236.2223749999999,
+      "p95_ms": 1099.5107500000004
+    }
+  },
+  "idle_samples": 75,
+  "idle_samples_expected": 75,
+  "active_samples": 113,
+  "active_samples_expected": 116,
+  "idle": {
+    "w": 0.05426666666666667,
+    "cpu_w": 0.05426666666666667,
+    "gpu_w": 0.0,
+    "ane_w": 0.0,
+    "combined_w": 0.05426666666666667,
+    "pressure": {
+      "Nominal": 75
+    }
+  },
+  "active": {
+    "w": 17.680407079646017,
+    "cpu_w": 0.9050088495575221,
+    "gpu_w": 16.775265486725665,
+    "ane_w": 0.0,
+    "combined_w": 17.680407079646017,
+    "pressure": {
+      "Nominal": 113
+    }
+  },
+  "problems": [],
+  "p_idle_w": 0.05426666666666667,
+  "p_active_w": 17.680407079646017,
+  "p_active_sd_w": 0.1717232614818079,
+  "mj_per_request": 10396.490472349618,
+  "mj_per_request_incremental": 10364.58041052668,
+  "mj_per_document": 324.8903272609256,
+  "mj_per_document_incremental": 323.89313782895874,
+  "timeline": [
+    {
+      "start_s": 0.0,
+      "end_s": 10.0,
+      "requests": 17,
+      "p50_ms": 236.2223749999999,
+      "p95_ms": 1081.917708,
+      "w": 17.56779166666667,
+      "cpu_w": 0.8981458333333333,
+      "gpu_w": 16.669520833333333,
+      "ane_w": 0.0,
+      "combined_w": 17.56779166666667,
+      "pressure": {
+        "Nominal": 48
+      }
+    },
+    {
+      "start_s": 10.0,
+      "end_s": 20.0,
+      "requests": 16,
+      "p50_ms": 584.4969165000009,
+      "p95_ms": 1132.1751249999998,
+      "w": 17.785854166666667,
+      "cpu_w": 0.9085,
+      "gpu_w": 16.877145833333334,
+      "ane_w": 0.0,
+      "combined_w": 17.785854166666667,
+      "pressure": {
+        "Nominal": 48
+      }
+    },
+    {
+      "start_s": 20.0,
+      "end_s": 25.28499984741211,
+      "requests": 10,
+      "p50_ms": 206.7818544999991,
+      "p95_ms": 1099.5107500000004,
+      "w": 16.603269230769232,
+      "cpu_w": 0.9118461538461538,
+      "gpu_w": 15.691307692307692,
+      "ane_w": 0.0,
+      "combined_w": 16.603269230769232,
+      "pressure": {
+        "Nominal": 26
+      }
+    }
+  ],
+  "memory": {
+    "llama_buffers_mib": {
+      "model/CPU_Mapped": 157.37,
+      "model/MTL0_Mapped": 603.87,
+      "output/CPU": 18.64,
+      "KV/MTL0": 3584.0,
+      "compute/MTL0": 4706.44,
+      "compute/CPU": 164.08,
+      "kv_summary": {
+        "mib": 3584.0,
+        "cells": 32768,
+        "type_k": "f16",
+        "k_mib": 1792.0,
+        "type_v": "f16",
+        "v_mib": 1792.0
+      },
+      "exit/MTL0 (Apple M5)": {
+        "total": 18186,
+        "free": 9291,
+        "self": 8894,
+        "model": 603,
+        "context": 3584,
+        "compute": 4706,
+        "unaccounted": 0
+      },
+      "exit/Host": {
+        "self": 321,
+        "model": 157,
+        "context": 0,
+        "compute": 164
+      }
+    },
+    "footprint_peak_mib": 3788.8
+  }
+}

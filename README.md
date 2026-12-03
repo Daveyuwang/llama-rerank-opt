@@ -108,6 +108,14 @@ padding measure the CUDA Graph patches.
   `0007` on), the patches keep their gains with every format, and energy per document falls by 44% (0.6B) and 39%
   (4B) (section 4.16).
   [Edge regression, quantization and power scripts](docs/edge.md)
+- Apple Silicon (M5 MacBook Air, 24 GB unified memory, Metal 4; server patches `0001` and `0002` active, CUDA patches
+  not compiled in): rotated Q8_0 Metal A/B raises N=32 throughput by +58.2% (0.6B, P95 -22.8%) and +65.0% (4B, P95
+  -35.9%; +58.8% and -24.0% in Session 1 alone) with 100% top-1 agreement (`0.0000` nDCG@10 change). Cross-platform
+  regression using the RTX 5080 GGUF files reproduces every quantization outcome on Metal and pure ggml CPU. SoC
+  energy per document (`powermetrics`, not wall power) falls by 37.2% in a 25 s 0.6B burst (517.1 to 324.9 mJ/doc),
+  45.8% in a 120 s 4B window (43.0% domain-balanced), and 30.4% over a 300 s sustained fanless thermal run (32.7% in
+  the thermally settled final minute); a `q8_0` KV cache cuts peak physical footprint by 43% to 45% with zero top-1
+  flips. [Apple Silicon results](docs/report.md#417-apple-silicon-m5-metal-and-cpu)
 - Correctness: all 4,464 FA cases of test-backend-ops pass; the new server tests show that shared and separate
   evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
   tokens are skipped, and that the query part tokenized once gives bit-identical scores.
@@ -129,9 +137,10 @@ scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/
   not share.
 - 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries; everything else runs
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
-- Measured on one GPU (RTX 5080) under WSL2. The two tables and the numbers at the top use patches `0001` to `0004`; the
-  bullets on N=1, padding and the tool agent name the CUDA Graph builds they used (report sections 4.4 and 4.10 to
-  4.14).
+- CUDA kernels (`0003` to `0007`) were measured on one GPU (RTX 5080) under WSL2; the two tables and the numbers at the
+  top use patches `0001` to `0004`, and the bullets on N=1, padding and the tool agent name the CUDA Graph builds they
+  used (report sections 4.4 and 4.10 to 4.14). Server patches `0001` and `0002`, quantization accuracy and SoC power
+  were also measured on an Apple M5 MacBook Air (Metal and pure ggml CPU, section 4.17).
 
 ## Replay the tool-agent results on CPU
 

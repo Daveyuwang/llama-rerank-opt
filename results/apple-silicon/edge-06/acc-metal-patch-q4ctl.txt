@@ -1,0 +1,13 @@
+ref  = ~/llama-rerank-opt/results/quant/matrix/c1/stock.jsonl
+cand = ~/llama-rerank-opt/runs/m5-edge-06/metal-patch-q4ctl.jsonl
+  N scope    queries rounds  top1 flips decis. max|ds| p95|ds| max|dlg| p95|dlg|    dNDCG            95% CI tau_b ref max|ds| ref max|dlg| ref unstable
+  1 all           20   20/3  1.00     0      0  0.5457  0.2130    2.466    2.391        -                 -     -      0.0000        0.000            0
+  1 metatool      10   20/3  1.00     0      0  0.0173  0.0173    1.550    1.550        -                 -     -      0.0000        0.000            0
+  1 apibank       10   20/3  1.00     0      0  0.5457  0.5457    2.466    2.466        -                 -     -      0.0000        0.000            0
+  8 all           20   20/3  0.95     1      0  0.5440  0.0774    3.057    2.149  +0.0164 [-0.0038,+0.0554] 0.825      0.0070        0.057            0
+      flip metatool_which_query_80: metatool_which_tool_117 -> metatool_which_tool_199, reference margin 0.394 logit, near tie
+  8 metatool      10   20/3  0.90     1      0  0.1907  0.0090    3.057    1.629  +0.0369 [+0.0000,+0.1107] 0.757      0.0070        0.054            0
+  8 apibank       10   20/3  1.00     0      0  0.5440  0.0816    2.457    2.244  -0.0042 [-0.0090,-0.0000] 0.893      0.0026        0.057            0
+ 32 all           20   20/3  1.00     0      0  0.5438  0.0176    3.146    2.320  +0.0148 [-0.0069,+0.0513] 0.807      0.0256        0.135            0
+ 32 metatool      10   20/3  1.00     0      0  0.1905  0.0025    2.961    1.840  +0.0342 [+0.0000,+0.1026] 0.756      0.0148        0.129            0
+ 32 apibank       10   20/3  1.00     0      0  0.5438  0.0526    3.146    2.501  -0.0046 [-0.0137,+0.0000] 0.858      0.0256        0.135            0

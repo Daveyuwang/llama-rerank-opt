@@ -991,6 +991,106 @@ rate; Q4_K_M weights saved 231 MiB. The 32,768-cell KV cache is the largest item
 lever on its memory. Peak resident host memory was 968 MiB (0.6B Q8_0; 923 MiB with Q4_K_M) and 4,440 MiB (4B), most of
 it the memory-mapped model file. [Power windows and settings](../results/power/)
 
+### 4.17 Apple Silicon (M5 Metal and CPU)
+
+**Setup.** Measured on an Apple M5 MacBook Air (`Mac17,4`, 10 cores: 4 Super and 6 Efficiency, 24 GB unified memory,
+macOS 26.6.2, Metal 4), plugged into AC power with low power mode off and the same `-np 32 -kvu -b 8192 -ub 2048
+-c 32768` flags and frozen ToolRet workload as the RTX 5080 runs. Three `llama-server` binaries were built from
+`b94959a`: Metal `stock`, Metal `patched` (patches `0001` to `0006`), and a pure ggml CPU build (`BACKEND=cpu`,
+`-DGGML_BLAS=OFF`, no Metal or Accelerate). On Metal and CPU, `0003` to `0006` are not compiled in (Metal FA already
+skips fully masked blocks), so this isolates the server patches `0001` and `0002`. Both Metal and CPU patched servers
+evaluate `550,964` prompt tokens per held-out session instead of stock's `898,150` (-38.7%), matching CUDA.
+
+**Rotated Metal latency and throughput (`ab_holdout.sh`, 2 sessions x 5 rounds, Q8_0):**
+
+| Model | N | Stock P50 / P95 (ms) | Patched P50 / P95 (ms) | P95 change (95% CI) | Throughput | Top-1 | Max \|Δscore\| |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 0.6B | 1 | 37.2 / 57.0 | 37.2 / 57.3 | +0.5% (-4.5% to +6.5%) | -0.8% | 1.00 | 0.0000 |
+| 0.6B | 8 | 293.5 / 410.8 | 152.6 / 303.1 | -26.2% (-28.8% to -21.1%) | +58.7% | 1.00 | 0.0025 |
+| 0.6B | 32 | 1,292.0 / 1,653.3 | 623.6 / 1,276.6 | -22.8% (-25.0% to -19.5%) | +58.2% | 1.00 | 0.0043 |
+| 4B | 1 | 279.9 / 477.6 | 281.0 / 439.9 | -7.9% (-12.6% to +2.4%) | +3.9% | 1.00 | 0.0000 |
+| 4B | 8 | 2,364.8 / 3,432.2 | 1,227.6 / 2,400.4 | -30.1% (-37.1% to -26.9%) | +64.4% | 1.00 | 0.0010 |
+| 4B | 32 | 10,811.0 / 15,401.8 | 5,716.6 / 9,878.4 | -35.9% (-40.0% to -25.0%) | +65.0% | 1.00 | 0.0021 |
+
+At N=32 on MetaTool, where the shared query prefix makes up most of the prompt, patched throughput rose +230.5% (0.6B,
+P95 1,373.5 to 262.0 ms, -80.9%) and +239.0% (4B, P95 11,409.5 to 2,061.3 ms, -81.9%); on APIBank it rose +25.8%
+(0.6B) and +32.2% (4B). On both models, top-1 agreement was 1.00 at every N with `0.0000` nDCG@10 change and no N=1
+regression. During the 74-minute 4B run, macOS swap usage rose from 330.9 to 2,080.6 MiB as background pages moved out
+for the wired Metal buffers, and `stock` Session 2 rounds 0 and 1 spiked briefly (13.5 and 11.2 s median, 18.9 s max)
+before returning to 10.8 to 10.9 s in rounds 2 to 4, inflating the pooled stock N=32 P95. In Session 1 alone, where
+stock ran first without spikes, patched still raised 4B N=32 throughput by +58.8% (3.68 to 5.84 documents/s) and cut
+N=32 P95 by 24.0% (12,993.9 to 9,869.8 ms). [Rotated Metal A/B runs](../results/apple-silicon/)
+
+**Cross-platform quantization and CPU accuracy (`edge_regression.sh`, 3 rounds, holdout).** All GGUF files were copied
+byte-for-byte from the RTX 5080 build (verified by SHA-256) rather than re-quantized on macOS. The 0.6B run compares
+every Apple Silicon configuration against the RTX 5080 CUDA F16 reference (`results/quant/matrix/c1/stock.jsonl`); the
+4B run compares against `metal-stock-4b-q8`:
+
+| Configuration | Reference | Result | Top-1 N=8 / N=32 | Decisive flips N=8 / N=32 | Max \|Δlogit\| N=32 | Kendall τ_b N=32 | nDCG@10 change N=32 |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| 0.6B F16, Metal stock | RTX 5080 F16 | pass | 1.00 / 1.00 | 0 / 0 | 0.12 | 0.990 | +0.0000 |
+| 0.6B F16, Metal patched | RTX 5080 F16 | pass | 1.00 / 1.00 | 0 / 0 | 0.12 | 0.990 | +0.0000 |
+| 0.6B Q8_0, Metal stock | RTX 5080 F16 | pass | 1.00 / 1.00 | 0 / 0 | 0.38 | 0.971 | +0.0016 |
+| 0.6B Q8_0, Metal patched | RTX 5080 F16 | pass | 1.00 / 1.00 | 0 / 0 | 0.38 | 0.970 | +0.0016 |
+| 0.6B Q8_0, q8_0 KV, Metal patched | RTX 5080 F16 | pass | 1.00 / 1.00 | 0 / 0 | 0.54 | 0.954 | +0.0002 |
+| 0.6B Q4_K_M (imatrix), Metal patched | RTX 5080 F16 | fail | 0.90 / 0.95 | 1 / 1 | 3.44 | 0.813 | +0.0079 |
+| 0.6B Q4_K_M (no imatrix), Metal patched | RTX 5080 F16 | pass | 0.95 / 1.00 | 0 / 0 | 3.15 | 0.807 | +0.0148 |
+| 0.6B IQ4_XS (imatrix), Metal patched | RTX 5080 F16 | fail | 0.90 / 0.95 | 1 / 1 | 4.53 | 0.797 | +0.0276 |
+| 0.6B Q8_0, pure ggml CPU patched | RTX 5080 F16 | pass | 0.95 / 1.00 | 0 / 0 | 0.58 | 0.954 | +0.0019 |
+| 4B Q8_0, Metal patched | M5 4B Q8_0 stock | pass | 1.00 / 1.00 | 0 / 0 | 0.02 | 1.000 | +0.0000 |
+| 4B Q4_K_M (imatrix), Metal patched | M5 4B Q8_0 stock | fail | 0.95 / 1.00 | 1 / 0 | 2.62 | 0.856 | +0.0000 |
+| 4B Q4_K_M (imatrix), q8_0 KV, Metal patched | M5 4B Q8_0 stock | fail | 0.95 / 1.00 | 1 / 0 | 2.65 | 0.853 | +0.0000 |
+
+Every accuracy outcome from section 4.15 reproduced on Apple Silicon down to the flipped query IDs. Metal F16 and Q8_0
+matched the CUDA F16 reference with 1.00 top-1 agreement and zero flips; pure ggml CPU Q8_0 passed with 1 near-tie flip
+at N=8 (`metatool_which_query_80`, reference margin 0.394 logit) and 1.00 top-1 at N=32. The dev-imatrix `Q4_K_M` and
+`IQ4_XS` models failed on `apibank_query_64` (N=8 and N=32 on 0.6B, N=8 on 4B), while the 0.6B no-imatrix control
+passed with zero decisive flips. Comparing `q8_0` KV directly against F16 KV on the same Metal weights changed zero
+top-1 rankings at N=8 and N=32 on both 0.6B (Kendall τ_b 0.964, max |Δlogit| 0.465) and 4B (`Q4_K_M`, Kendall τ_b
+0.986, max |Δlogit| 0.224, `0.0000` nDCG@10 change). [Apple Silicon edge summaries](../results/apple-silicon/)
+
+**SoC power, energy, unified memory and sustained 300 s thermal behavior (`power_window.sh`).** `powermetrics` sampled
+CPU, GPU and ANE power every 200 ms, which reports SoC sensor power rather than wall power and is not directly
+comparable with RTX 5080 board power. The 0.6B Metal burst windows used `LOAD_SECONDS=25` (matching section 4.16, 28 to
+43 requests); the slower pure CPU and 4B windows used `LOAD_SECONDS=120` so each window covered 16 to 28 shuffled
+requests without overrunning the sampler margin. Two 300 s windows (`LOAD_SECONDS=300`) tested sustained fanless
+throttling on 0.6B Q8_0:
+
+| Configuration | Window | Requests/s | Documents/s | SoC power (CPU / GPU) | Energy per document | N=32 P95 | KV cache | Peak physical footprint |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 0.6B Q8_0, Metal stock | 25 s | 1.07 | 34.13 | 17.65 W (0.90 / 16.75) | 517.1 mJ | 1,442.2 ms | 3,584 MiB | 3,789 MiB |
+| 0.6B Q8_0, Metal patched | 25 s | 1.70 | 54.42 | 17.68 W (0.91 / 16.78) | 324.9 mJ | 1,099.5 ms | 3,584 MiB | 3,789 MiB |
+| 0.6B Q8_0, q8_0 KV, Metal patched | 25 s | 1.50 | 47.89 | 16.92 W (0.91 / 16.01) | 353.2 mJ | 1,203.3 ms | 1,904 MiB | 2,150 MiB |
+| 0.6B Q4_K_M, Metal patched | 25 s | 1.53 | 48.97 | 17.54 W (0.89 / 16.65) | 358.2 mJ | 1,173.1 ms | 3,584 MiB | 3,789 MiB |
+| 0.6B Q8_0, pure ggml CPU patched | 120 s | 0.17 | 5.49 | 13.84 W (13.84 / 0.00) | 2,520.3 mJ | 10,104.8 ms | 3,584 MiB | 4,301 MiB |
+| 4B Q8_0, Metal stock | 120 s | 0.13 | 4.17 | 11.17 W (0.47 / 10.70) | 2,676.2 mJ | 11,641.7 ms | 4,608 MiB | 4,813 MiB |
+| 4B Q8_0, Metal patched | 120 s | 0.23 | 7.27 | 10.55 W (0.26 / 10.29) | 1,450.3 mJ | 8,381.6 ms | 4,608 MiB | 4,813 MiB |
+| 4B Q4_K_M, q8_0 KV, Metal patched | 120 s | 0.21 | 6.69 | 10.17 W (0.32 / 9.85) | 1,520.5 mJ | 9,589.0 ms | 2,448 MiB | 2,662 MiB |
+| 0.6B Q8_0, Metal stock (thermal) | 300 s | 0.86 | 27.58 | 11.13 W (0.74 / 10.39) | 403.5 mJ | 1,801.7 ms | 3,584 MiB | 3,789 MiB |
+| 0.6B Q8_0, Metal patched (thermal) | 300 s | 1.40 | 44.72 | 12.56 W (0.79 / 11.76) | 280.7 mJ | 1,329.3 ms | 3,584 MiB | 3,789 MiB |
+
+- **Energy reduction.** In the 25 s 0.6B burst, both Metal builds drew 17.7 W and the patches cut energy per document by
+  37.2% (517.1 to 324.9 mJ/doc). In the 120 s 4B windows (both spending 46% to 48% of samples in `Heavy` thermal
+  pressure at 10.6 to 11.2 W), raw energy per document fell 45.8% (2,676.2 to 1,450.3 mJ/doc); `patch-4b-q8` happened to
+  draw 15 MetaTool and 13 APIBank queries against `stock-4b-q8`'s 8 and 8, and weighting the two domains equally puts
+  the 4B reduction at 43.0% (2,672.0 to 1,522.5 mJ/doc). Pure ggml CPU drew 13.84 W CPU and 0.00 W GPU (confirming zero
+  Metal offload) and used 2,520.3 mJ/doc, 7.8x Metal patched at 9.9x lower throughput. ANE power was 0.00 W in all
+  windows, and idle SoC power ranged from 0.05 to 0.54 W.
+- **Unified memory.** On Metal, `llama.cpp` reserved 4,706 MiB (0.6B) to 5,054 MiB (4B) of virtual compute scratch
+  (`exit/MTL0 self` 8,894 MiB for 0.6B Q8_0 and 13,738 MiB for 4B Q8_0), but `vmmap --summary` shows 4.9 GiB of
+  writable allocations stayed unallocated and the memory-mapped GGUF weights stayed clean file-backed pages. Actual
+  peak physical footprint was therefore dominated by the KV cache: 3,789 MiB (0.6B F16 KV) and 4,813 MiB (4B F16 KV).
+  Switching to a `q8_0` KV cache cut peak physical footprint by 43.2% on 0.6B (to 2,150 MiB) and 44.7% on 4B (`Q4_K_M`,
+  to 2,662 MiB). Pure CPU Q8_0 had a higher physical footprint (4,301 MiB) than Metal (3,789 MiB) because the CPU
+  backend repacked 446 MiB of weights into dirty anonymous memory (`CPU_REPACK`).
+- **Sustained 300 s thermal behavior.** Over 5 minutes on the fanless chassis, SoC power settled down from ~17.7 W to
+  9.1 to 10.0 W, lowering throughput by 18% to 19% relative to the 25 s burst while improving energy efficiency per
+  document (a lower voltage/frequency operating point). `stock-06` started in `Moderate` pressure (60 s after the 4B
+  windows) and entered `Heavy` pressure at 60 s, whereas `patch-06` started in `Nominal` pressure (after a 120 s
+  cool-down) and entered `Heavy` pressure at 108 s. Comparing the thermally settled final minute (`240-301 s`, both in
+  `Heavy` pressure at 9.23 vs 9.89 W) confirms the full-window gain: patched sustained 41.25 vs 25.90 documents/s
+  (+59.3%) at 239.8 vs 356.3 mJ/doc (-32.7%). [Power and thermal windows](../results/apple-silicon/)
+
 ## 5. Design notes
 
 **Why the prefix is not a task of its own.** An earlier version of 0001 (repository commit 0eff827) used the parent
@@ -1033,7 +1133,9 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   by the new cases: ending every CUDA block one K/V unit early, shortening the order after the hole by one block,
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
-- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on the patched build. On stock the 4
+- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on the patched build on CUDA, on Apple
+  M5 Metal (`results/tests/server-tests-m5-metal.txt`), and on the pure ggml Apple M5 CPU build
+  (`results/tests/server-tests-m5-cpu.txt`). On stock the 4
   tests that expect sharing fail on the token counts, as they should, and the others pass. They load
   Qwen3-Reranker-0.6B, so they are marked `slow`; upstream's other rerank tests use a non-causal model, which never
   shares. During development a temporary assertion required every finished rerank task's sequence to span exactly the
@@ -1086,8 +1188,10 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 
 ## 7. Limitations and future work
 
-- One GPU (RTX 5080, sm_120) under WSL2 and two model sizes. WSL2 inflates launch overhead and absolute latencies.
-  Register pressure differs on other architectures, so the single-sequence costs of 0003 need measuring there.
+- The CUDA patches (0003 to 0007) were measured on one GPU (RTX 5080, sm_120) under WSL2 and two model sizes; WSL2
+  inflates launch overhead and absolute latencies, and register pressure differs on other NVIDIA architectures, so the
+  single-sequence costs of 0003 need measuring there. Server patches 0001 and 0002, quantization accuracy and power were
+  also measured on one fanless Apple Silicon laptop (M5 MacBook Air, section 4.17).
 - Documents share the prefix only if they start in the batch that ends it and fit in it. With small batches
   (`-ub 512`) and long documents few documents share, and documents that start later evaluate the prefix again.
   Keeping the prefix of a request in the cache for its later documents, as a sequence of its own under `-kvu`, would
@@ -1130,10 +1234,12 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   and 32 and under mixed load repeated the requests of 20 queries; with documents that never repeat, the cache alone
   captures fewer batch shapes, which was measured only at N=1. A rule that pads only where it pays, for example
   sequential single-document requests on a small model, would need a selection on dev and a held-out confirmation.
-- Quantization, power and memory were measured with one workload on one GPU. The Apple Silicon steps in
-  [edge.md](edge.md#apple-silicon) are scripted but were not run for this report. Power is board power from
-  `nvidia-smi` in one 25-second window per configuration. The importance matrix of the 4-bit models came from dev
-  prompts whose candidate tools also appear in the held-out half (section 4.15).
+- Quantization, power and memory were measured with one workload on two hosts (RTX 5080 under WSL2 and an Apple M5
+  MacBook Air, sections 4.15 to 4.17). RTX 5080 power is `nvidia-smi` board power in one 25-second window per
+  configuration; Apple M5 power is `powermetrics` SoC sensor power (CPU, GPU and ANE, not wall power) in 25 s, 120 s
+  and 300 s windows, so energy numbers are comparable on each host rather than as wall power between them. The
+  importance matrix of the 4-bit models came from dev prompts whose candidate tools also appear in the held-out half
+  (section 4.15).
 
 ## 8. Reproducing the numbers
 
@@ -1160,6 +1266,7 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 | 4.15 KV cache kernel tables | `nsys profile -t cuda --cuda-graph-trace=node` around one held-out N=32 round, `nsys stats --report cuda_gpu_kern_sum` | `results/quant/nsys/` |
 | 4.15 edge regression | `scripts/edge_regression.sh` | `results/edge/` |
 | 4.16 power, energy and memory | `scripts/power_window.sh` | `results/power/` |
+| 4.17 Apple Silicon (M5 Metal and CPU) | `scripts/ab_holdout.sh`, `scripts/edge_regression.sh`, `scripts/power_window.sh`, `scripts/server_tests.sh` | [results/apple-silicon/](../results/apple-silicon/), `results/tests/server-tests-m5-{metal,cpu}.txt` |
 | 6 server tests | `scripts/server_tests.sh NAME SERVER 'shared_prefix or tokenize_query_once or graph'`; the CPU and negative-control expressions are in the first line of each summary | `results/tests/` |
 | Standalone 0001 under KV cache pressure on `4663f9c` | `bash scripts/prefix_capacity_ab.sh`, `python3 scripts/prefix_capacity_summary.py` | [paired requests, server logs and replay instructions](../results/prefix-capacity/) |
 
