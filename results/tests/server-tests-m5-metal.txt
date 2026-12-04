@@ -1,2 +1,2 @@
-pytest -m slow -k 'shared_prefix or tokenize_query_once' unit/test_rerank.py -q -rfEs, server: m5-metal (Apple M5 Metal (0001-0006), llama-server sha256 89741b38a4bae2e1d0689894041cca85691c775ecf90961e75a195c2461d953d, shared libraries sha256 dc4b423db856146056b975ab928ad9d9243d3b2abf19506aa372e4de1879c512 (26 files), test_rerank.py sha256 1036472eb0538165da17148b605d49c3219f9694052d58050806ddd95b434803)
-12 passed, 20 deselected in 10.09s
+pytest -m slow -k 'shared_prefix or tokenize_query_once' unit/test_rerank.py -q -rfEs, server: m5-metal (Apple M5 Metal (0001-0006), llama-server sha256 89741b38a4bae2e1d0689894041cca85691c775ecf90961e75a195c2461d953d, shared libraries sha256 dc4b423db856146056b975ab928ad9d9243d3b2abf19506aa372e4de1879c512 (26 files), test_rerank.py sha256 734164bc9be4cc435dec1eb575a3f3676743af1786bb235c276e03638ed05a5a)
+12 passed, 20 deselected in 7.53s

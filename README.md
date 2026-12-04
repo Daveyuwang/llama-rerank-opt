@@ -116,7 +116,8 @@ padding measure the CUDA Graph patches.
   45.8% in a 120 s 4B window (43.0% domain-balanced), and 30.4% over a 300 s sustained fanless thermal run (32.7% in
   the thermally settled final minute); a `q8_0` KV cache cuts peak physical footprint by 43% to 45% with zero top-1
   flips. [Apple Silicon results](docs/report.md#417-apple-silicon-m5-metal-and-cpu)
-- Correctness: all 4,464 FA cases of test-backend-ops pass; the new server tests show that shared and separate
+- Correctness: all 4,464 FA cases of test-backend-ops pass (the two cases for a scan bitmap of several words were
+  corrected afterwards and have not run on CUDA, report section 6); the new server tests show that shared and separate
   evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
   tokens are skipped, and that the query part tokenized once gives bit-identical scores.
 
@@ -135,7 +136,8 @@ scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/
 - Sharing is off for models with recurrent or hybrid memory, a sliding-window KV cache (unless `--swa-full`), a
   draft model, a classifier with mean pooling, and requests with media files; a request with an activated LoRA does
   not share.
-- 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries; everything else runs
+- 0003 skips blocks for GQA models on Ampere or newer GPUs in ubatches of at least 256 queries (with the unified KV
+  cache that `-kvu` sets; 1024 otherwise); everything else runs
   the stock code. 0004 changes only sm_120 GPUs and helps prefill with large ubatches.
 - CUDA kernels (`0003` to `0007`) were measured on one GPU (RTX 5080) under WSL2; the two tables and the numbers at the
   top use patches `0001` to `0004`, and the bullets on N=1, padding and the tool agent name the CUDA Graph builds they

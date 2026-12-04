@@ -296,7 +296,7 @@ index dea8d2a..ef58a31 100644
      GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, sinks_ptr, KV_max_ptr, KV_rows_ptr, dst_ptr, dst_meta_ptr, scale,
          max_bias, m0, m1, n_head_log2, logit_softcap,
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 6d99453..7334be3 100644
+index 6d99453..b3e8c73 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -217,6 +217,45 @@ static void init_tensor_kq_mask(ggml_tensor * tensor, float min = -1.0f, float m
@@ -433,7 +433,7 @@ index 6d99453..7334be3 100644
              } else if (strcmp(t->name, "m") == 0) {
                  std::vector<float> f(ggml_nelements(t));
                  std::uniform_real_distribution<float> dis(-1.0f, 1.0f);
-@@ -13195,6 +13261,24 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -13195,6 +13261,25 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
          }
      }
  
@@ -452,13 +452,14 @@ index 6d99453..7334be3 100644
 +        test_cases.emplace_back(new test_flash_attn_ext(128, 128, 8, {4, 1}, 3072, 2048, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 0, 0, 1, n_seq, 96, 1024));
 +    }
 +    // more than 32 K/V blocks, so the visibility bitmap of the scan spans several words: a hole across a word boundary, a fully visible word
-+    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 8, {2, 1}, 12288, 256, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 0, 0, 1, 9, 96));
-+    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 8, {2, 1}, 20480, 256, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 0, 0, 1, 2, 96));
++    // (1024 queries: without kv_rows, one slice is scanned only from 1024 queries on)
++    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 8, {2, 1}, 12288, 1024, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 0, 0, 1, 9, 96));
++    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 8, {2, 1}, 20480, 1024, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false, 0, 0, 1, 2, 96));
 +
      // asymmetric head_dim (hsk != hsv) with one or both sides not 64-aligned
      test_cases.emplace_back(new test_flash_attn_ext(72, 64, 4, {1, 1}, 256, 2, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
      test_cases.emplace_back(new test_flash_attn_ext(64, 72, 4, {1, 1}, 256, 2, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
-@@ -13277,6 +13361,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -13277,6 +13362,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              test_cases.emplace_back(new test_flash_attn_ext_kv_rows(256, 8, 2, 4096, 1280, nb, n_slices));
          }
      }
@@ -472,7 +473,7 @@ index 6d99453..7334be3 100644
  
      // sparse mask with large batch size
      test_cases.emplace_back(new test_flash_attn_ext(512, 512, 1, { 8, 1}, 4096, 64, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16, {0, 1, 2, 3}, true, false,  512));
-@@ -14038,6 +14129,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+@@ -14038,6 +14130,19 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
      // Same non-causal vision-encoder shape for the other head size padded in-kernel by the CUDA MMA kernels
      test_cases.emplace_back(new test_flash_attn_ext(40, 40, 16, {1, 1}, 5776, 5776, false, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
  

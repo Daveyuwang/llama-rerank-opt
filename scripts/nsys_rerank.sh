@@ -21,7 +21,7 @@ export LD_LIBRARY_PATH="/home/yuw/rerank-toolchain/env/lib:/usr/lib/wsl/lib:${LD
 run_client() {
     local mode=$1 port=$2 out_jsonl=$3 sleep_s=$4
     python3 - "$CASES" "$mode" "$port" "$out_jsonl" "$sleep_s" <<'PY'
-import http.client, json, statistics, sys, time
+import http.client, json, math, statistics, sys, time
 from collections import defaultdict
 
 QWEN3_TEMPLATE = ('<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the '
@@ -94,9 +94,60 @@ for p, vals in by_p.items():
     ss = vals[2:] if p == "n1_fixed" and len(vals) > 2 else vals
     s = sorted(ss)
     p50 = statistics.median(s)
-    p95 = s[int(0.95 * (len(s) - 1))]
+    p95 = s[math.ceil(0.95 * len(s)) - 1]  # nearest rank, as in the other scripts
     print(f"  {p:15s} n={len(s):2d} p50={p50:6.2f} p95={p95:6.2f} min={s[0]:6.2f} max={s[-1]:6.2f}")
 PY
+}
+
+server_pid=
+server_signal=INT
+# stop_server [SECONDS]: stop the server, or the nsys process that runs it (nsys writes its report after SIGINT), with
+# server_signal. Without SECONDS it waits as long as that takes; with SECONDS it then kills the process and its children,
+# since a background process of this script may ignore SIGINT.
+stop_server() {
+    local pid=$server_pid
+    server_pid=
+    [ -n "$pid" ] || return 0
+    kill "-$server_signal" "$pid" 2>/dev/null || true
+    if [ -n "${1:-}" ]; then
+        for _ in $(seq 1 $(($1 * 2))); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.5
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            pkill -KILL -P "$pid" 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+    fi
+    wait "$pid" 2>/dev/null || true
+}
+# a failed step must not leave a server holding the GPU and the port
+trap 'stop_server 60' EXIT
+
+# A server left on the port would answer the health check in place of the new one, also while it still loads (503).
+check_port_free() {
+    local code
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/health" 2>/dev/null) || true
+    if [ "$code" != "000" ]; then
+        echo "a server already answers on port $PORT (HTTP $code); stop it or set PORT" >&2
+        return 1
+    fi
+}
+
+# analyze TAG MIN_KERNELS: pair the trace's GPU bursts with the client rows; nsys_analyze.py exits 1 when the pairing
+# fails its checks (more than one burst per request, as with vLLM), which leaves the trace for a rerun with --skip
+analyze() {
+    local tag=$1 min_kernels=$2
+    local args=("$trace_dir/${tag}.sqlite" --client "$res_dir/${tag}.client.jsonl" --gap-ms 12.0
+                --min-kernels "$min_kernels" --json-out "$res_dir/${tag}.nsys.json")
+    "$NSYS" export --force-overwrite=true --type=sqlite -o "$trace_dir/${tag}.sqlite" "$trace_dir/${tag}.nsys-rep" >/dev/null 2>&1
+    rm -f "$res_dir/${tag}.nsys.json"
+    if python3 "$repo/scripts/nsys_analyze.py" "${args[@]}" > "$res_dir/${tag}.nsys.txt"; then
+        tail -n 12 "$res_dir/${tag}.nsys.txt"
+    else
+        echo "nsys_analyze.py could not pair the bursts of $tag with its requests; choose N from the bursts it lists and" \
+            "rerun: python3 $repo/scripts/nsys_analyze.py ${args[*]} --skip N > $res_dir/${tag}.nsys.txt" >&2
+    fi
 }
 
 wait_health() {
@@ -115,6 +166,7 @@ run_llama() {
     echo "=== llama.cpp: $tag (nsys=$use_nsys, env='$extra_env') ==="
     local log="$trace_dir/${tag}.server.log"
     local jsonl="$res_dir/${tag}.client.jsonl"
+    check_port_free
     rm -f "$log" "$jsonl"
     local cmd=("$LLAMA" -m "$MODEL_GGUF" --reranking -ngl 99 --fit off -fa on -c 32768 -ctk f16 -ctv f16
                --host 127.0.0.1 --port "$PORT" --metrics -np 32 -kvu -b 8192 -ub 2048)
@@ -126,17 +178,12 @@ run_llama() {
     else
         env $extra_env "${cmd[@]}" > "$log" 2>&1 &
     fi
-    local pid=$!
-    wait_health "$pid" "$log"
+    server_pid=$! server_signal=INT
+    wait_health "$server_pid" "$log"
     run_client "llama" "$PORT" "$jsonl" "$( [ "$use_nsys" = "1" ] && echo 0.020 || echo 0.0 )"
-    kill -INT "$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    stop_server
     if [ "$use_nsys" = "1" ]; then
-        "$NSYS" export --force-overwrite=true --type=sqlite -o "$trace_dir/${tag}.sqlite" "$trace_dir/${tag}.nsys-rep" >/dev/null 2>&1
-        python3 "$repo/scripts/nsys_analyze.py" "$trace_dir/${tag}.sqlite" \
-            --client "$jsonl" --gap-ms 12.0 --min-kernels 30 \
-            --json-out "$res_dir/${tag}.nsys.json" > "$res_dir/${tag}.nsys.txt"
-        tail -n 12 "$res_dir/${tag}.nsys.txt"
+        analyze "$tag" 30
     fi
 }
 
@@ -146,6 +193,7 @@ run_vllm() {
     echo "=== vLLM: $tag (nsys=$use_nsys, args='$*') ==="
     local log="$trace_dir/${tag}.server.log"
     local jsonl="$res_dir/${tag}.client.jsonl"
+    check_port_free
     rm -f "$log" "$jsonl"
     local cmd=("$VLLM" serve "$MODEL_HF" --served-model-name reranker --host 127.0.0.1 --port "$PORT"
                --hf-overrides '{"architectures": ["Qwen3ForSequenceClassification"], "classifier_from_token": ["no", "yes"], "is_original_qwen3_reranker": true}'
@@ -159,18 +207,13 @@ run_vllm() {
     else
         "${cmd[@]}" > "$log" 2>&1 &
     fi
-    local pid=$!
-    wait_health "$pid" "$log"
+    server_pid=$! server_signal=TERM
+    wait_health "$server_pid" "$log"
     run_client "vllm" "$PORT" "$jsonl" "$( [ "$use_nsys" = "1" ] && echo 0.025 || echo 0.0 )"
     [ "$use_nsys" = "1" ] && sleep 1.5
-    kill -TERM "$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
+    stop_server
     if [ "$use_nsys" = "1" ]; then
-        "$NSYS" export --force-overwrite=true --type=sqlite -o "$trace_dir/${tag}.sqlite" "$trace_dir/${tag}.nsys-rep" >/dev/null 2>&1
-        python3 "$repo/scripts/nsys_analyze.py" "$trace_dir/${tag}.sqlite" \
-            --client "$jsonl" --gap-ms 12.0 --min-kernels 20 \
-            --json-out "$res_dir/${tag}.nsys.json" > "$res_dir/${tag}.nsys.txt"
-        tail -n 12 "$res_dir/${tag}.nsys.txt"
+        analyze "$tag" 20
     fi
 }
 

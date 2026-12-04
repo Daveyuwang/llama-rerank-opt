@@ -149,7 +149,8 @@ the stock order and produce bit-identical results.
 **Scope.** Only one hole per tile is skipped. In rerank batches (a shared prefix plus each document) and ordinary
 multi-sequence batches a tile has at most one inner masked run; with more, the longest is skipped and the others are
 computed as before. The search runs only where stock rotates: the MMA kernel with multi-stage K/V loading (GQA
-models on Ampere or newer, `async_kv_preload` on the host side), one K/V slice, and at least 256 queries. Everywhere
+models on Ampere or newer, `async_kv_preload` on the host side), one K/V slice, and at least 256 queries when K/V is
+read through kv_rows (the default with a unified KV cache) or 1024 without, the stock gate of the scan. Everywhere
 else (no GQA, Turing, the vec and tile kernels, decode and small batches, several slices) the scan does only the
 stock work and writes zeros. With a threshold of 1024 queries the last, partly filled ubatch of each rerank request
 was no longer skipped, and throughput dropped from +63.9% to +58.9% on the dev half; at 256 it recovered and also
@@ -158,7 +159,8 @@ covers `-ub 512`.
 **Tests.** New test-backend-ops cases put several sequences of unequal length into one K/V slice, optionally with a
 shared prefix and with positions before the prefix that no query sees (so that the first visible block is not block
 0 and both block orders are used); GQA ratios 2, 4 and 8 plus a set without GQA, which must not skip; K/V lengths of
-12k and 20k, so that the bitmap spans several words; several sequences in one kv_rows list; and long single causal
+12k and 20k with 1024 queries, so that the bitmap spans several words (a hole across a word boundary, a fully visible
+word); several sequences in one kv_rows list; and long single causal
 sequences (4k, 8k, 32k) for performance. Existing case names are unchanged.
 
 ### 2.4 Whole tiles on sm_120 when K/V is short (0004)
@@ -522,20 +524,30 @@ with matched no-profiler runs.
 
 | Engine & case | Wall P50 (no-prof) | Wall P95 (no-prof) | `nsys` GPU Active | `nsys` Idle in Span | `nsys` Host Pre+Post | Kernels / Req | Graph Replay |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| llama.cpp `all`, fixed 189 tok | 7.17 | 7.27 | 5.48 | 0.58 | 1.78 | 903 (2 graph launches) | 100% |
-| llama.cpp `all`, alternating 102/207 tok | 10.70 | 14.47 (27.5 max) | 5.07 | 8.79 | 1.43 | 903 (903 direct) | 0% |
-| llama.cpp `all`, dev `metatool` (101 to 147 tok) | 10.28 | 12.21 | 4.53 | 4.06 | 1.60 | 903 (903 direct) | 0% |
-| llama.cpp `all`, dev `apibank` (219 to 260 tok) | 11.69 | 11.91 | 6.21 | 7.20 | 1.54 | 903 (903 direct) | 0% |
+| llama.cpp `all`, fixed 189 tok | 7.17 | 7.53 | 5.48 | 0.58 | 1.78 | 903 (2 graph launches) | 100% |
+| llama.cpp `all`, alternating 102/207 tok | 10.70 | 27.47 | 5.07 | 8.79 | 1.43 | 903 (903 direct) | 0% |
+| llama.cpp `all`, dev `metatool` (101 to 147 tok) | 10.28 | 16.41 | 4.53 | 4.06 | 1.60 | 903 (903 direct) | 0% |
+| llama.cpp `all`, dev `apibank` (219 to 260 tok) | 11.69 | 13.90 | 6.21 | 7.20 | 1.54 | 903 (903 direct) | 0% |
 | llama.cpp five patches (`graph`), dev `metatool` (bucketed) | 7.1 (holdout) | 10.2 (holdout) | 4.92 | 0.61 | 1.24 | 903 (2 graph launches) | 100% |
 | llama.cpp five patches (`graph`), dev `apibank` (bucketed) | 10.1 (holdout) | 12.0 (holdout) | 6.21 | 0.75 | 1.61 | 903 (2 graph launches) | 100% |
-| vLLM APC-OFF + PIECEWISE Graph, fixed 189 tok | 6.22 | 14.57 | 2.49 | 0.90 | 3.32 | 281 | 100% |
-| vLLM APC-OFF + PIECEWISE Graph, dev `metatool` | 9.51 | 13.13 | 2.37 | 1.93 | 3.75 | 281 | 100% |
-| vLLM APC-OFF + PIECEWISE Graph, dev `apibank` | 9.18 | 11.23 | 3.48 | 2.21 | 3.99 | 253 | 100% |
-| vLLM APC-OFF + `--enforce-eager`, fixed 189 tok | 11.08 | 13.28 (27.1 max) | | | | eager | 0% |
-| vLLM APC-ON + PIECEWISE Graph, fixed 189 tok | 5.60 | 5.64 | 1.89 | 0.81 | 3.51 | 281 | 100% |
+| vLLM APC-OFF + PIECEWISE Graph, fixed 189 tok | 6.22 | 15.25 | 2.49 | 0.90 | 3.32 | 281 | 100% |
+| vLLM APC-OFF + PIECEWISE Graph, dev `metatool` | 9.51 | 14.52 | 2.37 | 1.93 | 3.75 | 281 | 100% |
+| vLLM APC-OFF + PIECEWISE Graph, dev `apibank` | 9.18 | 13.35 | 3.48 | 2.21 | 3.99 | 253 | 100% |
+| vLLM APC-OFF + `--enforce-eager`, fixed 189 tok | 11.08 | 27.05 | | | | eager | 0% |
+| vLLM APC-ON + PIECEWISE Graph, fixed 189 tok | 5.60 | 10.27 | 1.89 | 0.81 | 3.51 | 281 | 100% |
 
-The two five-patch rows come from the second pass of a later trace of the five-patch build
-(`results/profile/nsys_llama_p2_buckets.txt`); their wall-clock columns are the held-out P50 and P95 of section 4.11.
+Each no-profiler row holds 5 to 8 requests (the fixed-shape rows: the 6 after two warm-up requests), so its
+nearest-rank P95 is its slowest request. The two five-patch rows come from the second pass of a later trace of the
+five-patch build (`results/profile/nsys_llama_p2_buckets.txt`); their wall-clock columns are the held-out P50 and P95 of
+section 4.11.
+
+In the vLLM traces a single-document request leaves one GPU burst, but the seven N=32 requests leave 2 (APC off) or 8
+(APC on), so the bursts cannot be paired with the requests by count. The vLLM `nsys` columns come from
+`nsys_analyze.py --gap-ms 12.0 --min-kernels 20` (the options of `nsys_rerank.sh` for vLLM) with `--skip 12` (APC off)
+and `--skip 13` (APC on), which drop the startup bursts, pair the
+single-document requests one to one and report the N=32 requests together (`results/profile/vllm_nsys_summary.txt`).
+The committed `nsys_vllm_*.nsys.{txt,json}` came from an earlier version of the script, which skipped as many bursts as
+made the counts equal and so paired the vLLM bursts with the wrong requests.
 
 The vLLM `nsys` columns leave out attention. In both vLLM traces the steady-state request bursts (253, 281 or 309
 kernels) contain no FlashAttention kernels; `flash_fwd_splitkv_kernel` appears only in the bursts recorded during
@@ -1127,16 +1139,21 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 ## 6. Correctness
 
 - **FA numerics.** All 4,464 `FLASH_ATTN_EXT` cases of test-backend-ops, compared with the CPU backend, pass on a
-  build of b94959a with the patches, including the new multi-sequence, shared-prefix, leading-hidden-position and
-  multi-word cases and the kv_rows cases with several sequences in one list (`results/tests/`).
+  build of b94959a with the patches, including the new multi-sequence, shared-prefix and leading-hidden-position cases
+  and the kv_rows cases with several sequences in one list (`results/tests/test-backend-ops-fa.txt`). That run had the
+  two multi-word cases at 256 queries, where one slice without kv_rows is not scanned, so it did not test the bitmap of
+  several words. The cases now use 1024 queries, which the scan covers; they have not yet run on CUDA.
 - **The tests reach the skipping paths.** During development three deliberately injected errors were each caught
   by the new cases: ending every CUDA block one K/V unit early, shortening the order after the hole by one block,
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
-- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on the patched build on CUDA, on Apple
-  M5 Metal (`results/tests/server-tests-m5-metal.txt`), and on the pure ggml Apple M5 CPU build
-  (`results/tests/server-tests-m5-cpu.txt`). On stock the 4
-  tests that expect sharing fail on the token counts, as they should, and the others pass. They load
+- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on Apple M5 Metal
+  (`results/tests/server-tests-m5-metal.txt`) and on the pure ggml Apple M5 CPU build
+  (`results/tests/server-tests-m5-cpu.txt`); the current versions of the concurrent and prompt-cache tests have not yet
+  run on CUDA. On stock the 6 tests that expect sharing fail on the token counts, as
+  they should, and the others pass (`results/tests/server-tests-m5-metal-stock.txt`). The CUDA runs in `results/tests/`
+  used an earlier version of two of these tests, the concurrent one and the prompt-cache one, which did not check that
+  a prefix was shared and so also passed on stock (`results/tests/server-tests-stock.txt`, 4 failures). They load
   Qwen3-Reranker-0.6B, so they are marked `slow`; upstream's other rerank tests use a non-causal model, which never
   shares. During development a temporary assertion required every finished rerank task's sequence to span exactly the
   positions of its prompt; it held through the tests, the benchmark load and the mixed load.
@@ -1203,7 +1220,7 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   4663f9c](../results/prefix-capacity/README.md) tested the standalone prefix patch against stock. At 1,024 KV
   tokens, stock completed 288 of 344 requests and the patch completed all 344.
 - 0003 decides from shapes alone whether to search for holes, so every single-sequence prefill ubatch of at least
-  256 queries runs a search that finds nothing; long single sequences pay 0.4% to 0.9% in FA kernel time. A hint
+  256 queries (1024 without kv_rows) runs a search that finds nothing; long single sequences pay 0.4% to 0.9% in FA kernel time. A hint
   from the graph that the K/V view holds several sequences, as the sparse FA path already receives, and a kernel
   instance without the new call site would remove this cost. The scan also runs once per layer although all layers
   share the mask, as stock's does.
@@ -1253,7 +1270,7 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 | 4.7 mixed sizes | `scripts/mixed_load.sh` | `results/mixed/` |
 | 4.8 FA kernel | `scripts/fa_kernel_ab.sh` | `results/kernel/` |
 | 4.9 prefill | `scripts/prefill_bench.sh` | `results/prefill/` |
-| 4.10 Nsight 0.6B timeline and FA kernel breakdown | `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py`, `scripts/ncu_fa.sh` | `results/profile/` |
+| 4.10 Nsight 0.6B timeline and FA kernel breakdown | `scripts/nsys_rerank.sh`, `scripts/nsys_analyze.py` (`--gap-ms 12.0 --min-kernels 20` with `--skip 12` and `--skip 13` for the vLLM traces), `scripts/ncu_fa.sh` | `results/profile/` |
 | 4.11 shape-bucketed CUDA Graph (five patches) | `scripts/ab_holdout.sh` | `results/cuda-graph/` |
 | 4.12 padding off/on and confirmation; 4.4 4B development comparison | `bash scripts/graph_tail_ab.sh` (the 0006 repeats without a cap and the 4B run with `GGML_CUDA_GRAPH_CACHE_SIZE=0`, the 4B run with `MODEL`), `python3 scripts/graph_tail_summary.py` | `results/graph-tail/` |
 | 4.13 concurrent mixed load with padding off/on | `bash scripts/graph_mixed_ab.sh`, `python3 scripts/graph_mixed_summary.py` | `results/graph-mixed-load/` |
