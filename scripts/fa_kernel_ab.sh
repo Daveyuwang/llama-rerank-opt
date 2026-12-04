@@ -7,7 +7,7 @@
 # DEVICE (default CUDA0) is the test-backend-ops backend; on a Mac use MTL0 for Metal, from a scripts/build.sh build
 # (BACKEND=metal there by default).
 # The cases (n_seq_diag) come from the test part of patch 0003; for a stock-kernel build apply only that part:
-#   git -C llama.cpp apply --include='tests/*' patches/0003-cuda-fa-skip-masked-kv.patch
+#   git -C llama.cpp apply --include='tests/*' "$PWD/patches/0003-cuda-fa-skip-masked-kv.patch"
 set -uo pipefail
 log=${1:?usage: fa_kernel_ab.sh OUT.log NAME=TEST_BACKEND_OPS_BIN NAME=TEST_BACKEND_OPS_BIN ...}
 shift

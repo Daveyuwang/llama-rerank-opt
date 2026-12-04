@@ -151,8 +151,10 @@ BACKEND=cpu BUILD_DIR="$PWD/llama.cpp/build-cpu" CMAKE_ARGS=-DGGML_BLAS=OFF scri
 `NGL=0` on a Metal build is not a CPU baseline. F16 matrix multiplies of 32 or more tokens then run on Accelerate,
 which is on by default on Apple. Q8_0 layer weights are repacked for the ggml CPU kernels, and Metal can still take
 the classifier head once 32 or more sequences are pooled. The `BACKEND=cpu` build with `-DGGML_BLAS=OFF` runs
-everything in ggml's CPU kernels. To confirm where each matrix multiply runs, start the server with
-`GGML_SCHED_DEBUG=2`; a Q8_0 model logs a `CPU_REPACK model buffer size` line.
+the matrix multiplies in ggml's CPU kernels; the CPU backend still calls Accelerate's vector routines for some
+element-wise ops (`ACCELERATE = 1` in the server log) unless `-DGGML_ACCELERATE=OFF` is added too. To confirm where
+each matrix multiply runs, start the server with `GGML_SCHED_DEBUG=2`; a Q8_0 model logs a `CPU_REPACK model buffer
+size` line.
 
 Copy the GGUF files from the machine that made them instead of quantizing again: `llama-imatrix` on another backend
 computes a slightly different importance matrix, and so different 4-bit files. Check them against the SHA256 lines of

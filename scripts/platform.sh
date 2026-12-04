@@ -1,13 +1,16 @@
-# Sourced by the scripts: helpers that work alike on Linux (CUDA or CPU) and macOS (Metal or CPU, /bin/bash 3.2).
-# ncpu prints the number of CPUs. sha256 FILE... prints "HASH  FILE" lines, as sha256sum does. server_binary FILE
-# prints the executable that FILE runs: FILE itself, or the BINARY of a wrapper script that ends in 'exec BINARY "$@"'
-# (one that sets LD_LIBRARY_PATH, say), and nothing for a script without such a line. server_sha256 FILE... is sha256
-# plus, after each wrapper, an indented "  runs HASH  BINARY" line (or why the binary was not hashed), so that
-# settings.txt identifies the build and not only the wrapper; the indented lines do not look like sha256sum output to
-# the summaries that read the hash lines in order. host_info prints the accelerator or host that settings.txt records;
-# on a host with a working nvidia-smi it prints exactly the GPU lines of the recorded runs. default_backend prints
-# the build backend for this OS. raise_open_files lifts macOS's low default limit on open files, which the open-loop
-# clients and the server can reach under overload.
+# Sourced by the scripts: helpers that work alike on Linux (CUDA or CPU) and macOS (Metal or CPU, /bin/bash 3.2). ncpu
+# prints the number of CPUs. sha256 FILE... prints "HASH  FILE" lines, as sha256sum does. server_binary FILE prints the
+# executable that FILE runs: FILE itself, or the BINARY of a wrapper script that ends in 'exec BINARY "$@"' (one that
+# sets LD_LIBRARY_PATH, say), and nothing for a script without such a line. server_sha256 FILE... is sha256 plus, after
+# each wrapper, an indented "  runs HASH  BINARY" line (or why the binary was not hashed), and, for a shared build
+# (llama.cpp's default, which keeps ggml, its backends and llama in libraries next to the binary), an indented "  shared
+# libraries sha256 HASH (N files)" line from shared_libs_sha256, so that settings.txt identifies the build and not only
+# the wrapper or the small executable; the indented lines do not look like sha256sum output to the summaries that read
+# the hash lines in order. shared_libs_sha256 BINARY prints the sha256 of the "HASH  NAME" lines of the lib*.so* and
+# lib*.dylib files next to BINARY and their count, or nothing when there are none. host_info prints the accelerator or
+# host that settings.txt records; on a host with a working nvidia-smi it prints exactly the GPU lines of the recorded
+# runs. default_backend prints the build backend for this OS. raise_open_files lifts macOS's low default limit on open
+# files, which the open-loop clients and the server can reach under overload.
 
 ncpu() {
     if [ "$(uname -s)" = Darwin ]; then
@@ -33,16 +36,32 @@ server_binary() {
     fi
 }
 
+shared_libs_sha256() {
+    local libs
+    libs=$(find "$(dirname "$1")" -maxdepth 1 \( -name 'lib*.so*' -o -name 'lib*.dylib' \) | sort)
+    [ -n "$libs" ] || return 0
+    echo "$(echo "$libs" | while read -r lib; do
+        echo "$(sha256 "$lib" | cut -d' ' -f1)  $(basename "$lib")"
+    done | sha256 - | cut -d' ' -f1) ($(echo "$libs" | wc -l | tr -d ' ') files)"
+}
+
 server_sha256() {
-    local file bin
+    local file bin libs
     for file in "$@"; do
         sha256 "$file"
         bin=$(server_binary "$file")
         if [ -z "$bin" ]; then
             echo "  runs a binary that was not hashed: no 'exec BINARY \"\$@\"' line"
+            continue
         elif [ "$bin" != "$file" ]; then
-            if [ -f "$bin" ]; then echo "  runs $(sha256 "$bin")"; else echo "  runs $bin, which is not a file"; fi
+            if [ ! -f "$bin" ]; then
+                echo "  runs $bin, which is not a file"
+                continue
+            fi
+            echo "  runs $(sha256 "$bin")"
         fi
+        libs=$(shared_libs_sha256 "$bin")
+        if [ -n "$libs" ]; then echo "  shared libraries sha256 $libs"; fi
     done
 }
 

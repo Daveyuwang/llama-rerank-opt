@@ -31,7 +31,7 @@ import math
 import re
 import statistics
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 HEADER = re.compile(r"\*\*\* Sampled system activity.*?\(([\d.]+)\s*ms elapsed\)")
@@ -55,15 +55,19 @@ def number(text):
         return None
 
 
-def nvidia_samples(path):
-    """One dict per CSV line: epoch seconds, watts, device memory used (MiB), temperature (C) and SM clock (MHz)."""
+def nvidia_samples(path, start):
+    """One dict per CSV line: epoch seconds, watts, device memory used (MiB), temperature (C) and SM clock (MHz).
+
+    nvidia-smi prints the local time of the capture host, which need not be the time zone of this one. start is the
+    epoch when the sampler was launched, which its first sample follows within about a second; time zones differ from
+    UTC by whole quarter hours, so rounding the difference to 15 minutes gives the capture host's UTC offset."""
     samples = []
     for line in path.read_text(errors="replace").splitlines():
         fields = [f.strip() for f in line.split(",")]
         if len(fields) < 6:
             continue
         try:
-            t = datetime.strptime(fields[0], "%Y/%m/%d %H:%M:%S.%f").timestamp()
+            t = datetime.strptime(fields[0], "%Y/%m/%d %H:%M:%S.%f").replace(tzinfo=timezone.utc).timestamp()
         except ValueError:
             continue
         watts = number(fields[1])
@@ -72,6 +76,10 @@ def nvidia_samples(path):
         if watts is not None:
             samples.append(dict(t=t, w=watts, mib=number(fields[3]), temp_c=number(fields[4]),
                                 sm_mhz=number(fields[5])))
+    if samples:
+        offset = round((samples[0]["t"] - start) / 900) * 900
+        for s in samples:
+            s["t"] -= offset
     return samples
 
 
@@ -161,8 +169,8 @@ def main():
         idle = powermetrics_samples(d / "idle.txt", window["idle_start"])
         active_all = powermetrics_samples(d / "active.txt", window["active_start"])
     else:
-        idle = nvidia_samples(d / "idle.csv")
-        active_all = nvidia_samples(d / "active.csv")
+        idle = nvidia_samples(d / "idle.csv", window["idle_start"])
+        active_all = nvidia_samples(d / "active.csv", window["active_start"])
     t0, t1 = window["t0"], window["t1"]
     active = [s for s in active_all if t0 + args.trim <= s["t"] <= t1 - args.trim]
     rows = [json.loads(line) for line in (d / "load.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]

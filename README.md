@@ -20,9 +20,9 @@ ubatch that holds many short prompts.
 | `0002-server-rerank-tokenize-query-once` | Tokenizes the template and query once per request instead of once per document. Applies after 0001. |
 | `0003-cuda-fa-skip-masked-kv` | The FA mask scan also finds, per query tile, the first visible K/V block and the longest fully masked run; the MMA kernel skips them through its block order, with an unchanged main loop. Adds test-backend-ops cases. |
 | `0004-cuda-fa-whole-tiles-sm120` | On sm_120 GPUs, schedules whole tiles instead of stream-k when the K/V length is at most twice the query count. |
-| `0005-cuda-graph-multi-key-cache` | Keys `ggml-cuda`'s CUDA Graph cache by a hash of topology, shapes and pointers, so that each batch shape keeps its own captured graph instead of resetting the single one. It lengthens the idle sweep from 10 s to 60 s, and under a cap (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) it evicts uncaptured entries first, then the least recently used. Adds server tests. Applies after 0002. |
+| `0005-cuda-graph-multi-key-cache` | Keys `ggml-cuda`'s CUDA Graph cache by a hash of topology, shapes and pointers, so that each batch shape keeps its own captured graph instead of resetting the single one. It lengthens the idle sweep from 10 s to 60 s, and under a cap (`GGML_CUDA_GRAPH_CACHE_SIZE`, default 64) it evicts the least recently used uncaptured entry, and a captured graph only when no entry is uncaptured. Adds server tests. Applies after 0002. |
 | `0006-cuda-graph-optimize-key` | Stops `graph_optimize` from adding a cache entry under a key computed before the tensors are allocated, which `graph_compute` never looks up, and drops 0005's default cap so that only the idle sweep evicts (`GGML_CUDA_GRAPH_CACHE_SIZE` still sets one). Applies after 0005. |
-| `optional/0007-server-rerank-graph-buckets` | Pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, so that requests of different lengths replay the same CUDA graphs. The server turns the padding on only when the model and KV cache are fully on a CUDA GPU with graphs enabled, and logs the reason when it does not. Optional: it pays off for single-document requests to a small model and costs throughput with longer batches, larger models and concurrent load (report section 2.7). Applies after 0006. |
+| `optional/0007-server-rerank-graph-buckets` | Pads variable-length rerank ubatches to fixed bucket sizes using a reserved scratch `seq_id`, so that requests of different lengths replay the same CUDA graphs. The server checks its configuration at startup and turns the padding off, logging the reason, when the model or KV cache is not fully on a CUDA GPU with graphs enabled; report section 7 lists the cases these checks miss. Optional: it pays off for single-document requests to a small model and costs throughput with longer batches, larger models and concurrent load (report section 2.7). Applies after 0006. |
 
 The patches apply to llama.cpp [b94959a](https://github.com/ggml-org/llama.cpp/commit/b94959a64d011915d77a5381c7d4846dcda99530).
 They are not part of upstream llama.cpp; patch `0001` is proposed in [ggml-org/llama.cpp#33324](https://github.com/ggml-org/llama.cpp/issues/33324).
@@ -111,7 +111,7 @@ padding measure the CUDA Graph patches.
 - Apple Silicon (M5 MacBook Air, 24 GB unified memory, Metal 4; server patches `0001` and `0002` active, CUDA patches
   not compiled in): rotated Q8_0 Metal A/B raises N=32 throughput by +58.2% (0.6B, P95 -22.8%) and +65.0% (4B, P95
   -35.9%; +58.8% and -24.0% in Session 1 alone) with 100% top-1 agreement (`0.0000` nDCG@10 change). Cross-platform
-  regression using the RTX 5080 GGUF files reproduces every quantization outcome on Metal and pure ggml CPU. SoC
+  regression using the RTX 5080 GGUF files reproduces every quantization outcome on Metal and CPU. SoC
   energy per document (`powermetrics`, not wall power) falls by 37.2% in a 25 s 0.6B burst (517.1 to 324.9 mJ/doc),
   45.8% in a 120 s 4B window (43.0% domain-balanced), and 30.4% over a 300 s sustained fanless thermal run (32.7% in
   the thermally settled final minute); a `q8_0` KV cache cuts peak physical footprint by 43% to 45% with zero top-1
@@ -142,7 +142,7 @@ scheduled requests at 32,768 KV tokens. At 1,024 KV tokens, stock completed 288/
 - CUDA kernels (`0003` to `0007`) were measured on one GPU (RTX 5080) under WSL2; the two tables and the numbers at the
   top use patches `0001` to `0004`, and the bullets on N=1, padding and the tool agent name the CUDA Graph builds they
   used (report sections 4.4 and 4.10 to 4.14). Server patches `0001` and `0002`, quantization accuracy and SoC power
-  were also measured on an Apple M5 MacBook Air (Metal and pure ggml CPU, section 4.17).
+  were also measured on an Apple M5 MacBook Air (Metal and CPU, section 4.17).
 
 ## Replay the tool-agent results on CPU
 
@@ -199,8 +199,11 @@ python3 scripts/rerank_bench.py prepare --out data/cases.jsonl
 ```
 
 `prepare` reads ToolRet from the Hugging Face datasets server. The workload of the results has the SHA256
-`89ef79e89aab13efa35c5c2922dd758a1d78d7cd596221b169aa71c7bbb6fd33`, which every recorded run carries; a different
-hash means ToolRet has changed.
+`89ef79e89aab13efa35c5c2922dd758a1d78d7cd596221b169aa71c7bbb6fd33` with LF line endings, as `prepare` writes it;
+every recorded run row carries this hash, and a different one means ToolRet has changed. The settings files of the
+edge, power and Apple Silicon runs and the quantization settings and manifests hash the file as stored, and that copy
+had CRLF line endings, so they record `e62506c0cab9abd6d099ba6379b45b27cb354a8be131a4863c0355f609397020`;
+`tr -d '\r' < data/cases.jsonl | sha256sum` gives the LF hash.
 
 Serve with the patched build:
 
@@ -253,9 +256,10 @@ python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-hol
 
 The FA correctness tests run with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
 kernel A/B the stock build needs the new test cases, so before building it run
-`git -C llama.cpp-stock apply --include='tests/*' patches/0003-cuda-fa-skip-masked-kv.patch`. The server tests of
-0001, 0002 and 0005 to 0007 are in llama.cpp's `tools/server/tests/unit/test_rerank.py`, marked `slow`; they load the
-model from `QWEN3_RERANKER_LOCAL_MODEL` or download it.
+`git -C llama.cpp-stock apply --include='tests/*' "$PWD/patches/0003-cuda-fa-skip-masked-kv.patch"` (git resolves a
+relative patch path inside the `-C` tree). The server tests of 0001, 0002 and 0005 to 0007 are in llama.cpp's
+`tools/server/tests/unit/test_rerank.py`, marked `slow`; they load the model from `QWEN3_RERANKER_LOCAL_MODEL` or
+download it.
 `scripts/server_tests.sh NAME SERVER 'shared_prefix or tokenize_query_once or graph'` runs them against one build
 without downloading the other preset models; without the third argument it runs the tests of 0001 and 0002 only.
 

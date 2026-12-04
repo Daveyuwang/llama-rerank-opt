@@ -32,13 +32,8 @@ if [ ! -f "$bin" ]; then
 fi
 digest=$(sha256 "$bin" | cut -d' ' -f1)
 # A shared build (llama.cpp's default) keeps ggml, ggml-cuda and llama in libraries next to the binary.
-libs=$(find "$(dirname "$bin")" -maxdepth 1 \( -name 'lib*.so*' -o -name 'lib*.dylib' \) | sort)
-if [ -n "$libs" ]; then
-    lib_digest=$(echo "$libs" | while read -r lib; do
-        echo "$(sha256 "$lib" | cut -d' ' -f1)  $(basename "$lib")"
-    done | sha256 - | cut -d' ' -f1)
-    digest="$digest, shared libraries sha256 $lib_digest ($(echo "$libs" | wc -l | tr -d ' ') files)"
-fi
+libs=$(shared_libs_sha256 "$bin")
+if [ -n "$libs" ]; then digest="$digest, shared libraries sha256 $libs"; fi
 test_digest=$(sha256 "$tests/unit/test_rerank.py" | cut -d' ' -f1)
 
 # An old server on the port would answer the tests' health check in place of the new one.

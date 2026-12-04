@@ -8,7 +8,8 @@
 # runs every matrix multiply of 32 or more tokens (GGML_OP_OFFLOAD_MIN_BATCH) on the GPU and copies the weights there
 # for it. On macOS scripts/build.sh builds Metal (BACKEND=metal): F16 matrix multiplies of 32 or more tokens run on
 # Accelerate (GGML_BLAS, on by default on Apple), and Metal can still take small ops such as the classifier head.
-# For a CPU arm use a BACKEND=cpu build, on macOS with CMAKE_ARGS=-DGGML_BLAS=OFF to leave out Accelerate.
+# For a CPU arm use a BACKEND=cpu build, on macOS with CMAKE_ARGS=-DGGML_BLAS=OFF so that matrix multiplies run in the
+# ggml CPU kernels and not on Accelerate's BLAS (scripts/build.sh).
 # shellcheck source=platform.sh
 . "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
 raise_open_files

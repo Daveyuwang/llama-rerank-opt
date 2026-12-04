@@ -6,7 +6,9 @@
 # 120a-real, RTX 50 series), CMAKE_ARGS adds cmake options, JOBS sets the build parallelism (default: all CPUs).
 # macOS: NGL=0 on the metal build is not a clean CPU arm (see server.sh), so a CPU arm needs a BACKEND=cpu build.
 # GGML_BLAS is on by default there too: F16 matrix multiplies of 32 or more tokens run on Accelerate, while Q8_0
-# weights are repacked for the ggml CPU kernels. CMAKE_ARGS=-DGGML_BLAS=OFF leaves Accelerate out.
+# weights are repacked for the ggml CPU kernels. CMAKE_ARGS=-DGGML_BLAS=OFF leaves out the BLAS backend, so matrix
+# multiplies run in the ggml CPU kernels; the CPU backend still uses Accelerate's vector routines for some element-wise
+# ops unless -DGGML_ACCELERATE=OFF is added too.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=platform.sh

@@ -185,9 +185,12 @@ queue spikes on N=1 requests.
 single `const void *` key with a 64-bit FNV-1a structural signature over `cgraph->nodes[0]`, `n_nodes`, and each
 node's op, type, dimensions, and data pointers (exact `memcmp` verification in `ggml_cuda_graph_update_required`
 remains unchanged, so a hash collision cannot cause stale replay). It caps the cache at `GGML_CUDA_GRAPH_CACHE_SIZE`
-(default 64; ~2.3 MiB VRAM per captured graph), evicts unwarmed one-shot entries (`instances.empty()`) before warm
-captured graphs, and extends the idle sweep from 10 s to 60 s so that graphs survive interleaved N=32 bursts. A batch
-shape is captured on its second use and replayed from its third, as long as it recurs within the idle window.
+(default 64; ~2.3 MiB VRAM per captured graph) and extends the idle sweep from 10 s to 60 s so that graphs survive
+interleaved N=32 bursts. A batch shape is captured on its second use and replayed from its third, as long as it
+recurs within the idle window. At the cap, a new key evicts the least recently used uncaptured entry
+(`instances.empty()`), and a captured graph only when no entry is uncaptured. An uncaptured entry is a shape seen
+once so far, not necessarily one that never recurs: when captured graphs fill most of the cap and more new shapes
+alternate than the remaining entries hold, each of them is evicted before its second use and never captured.
 `GGML_CUDA_GRAPH_DEBUG=1` logs every new cache key, every eviction under the cap and the first node field that changed
 when a cached graph must be updated; the idle sweep evicts without a log line.
 
@@ -207,9 +210,11 @@ number of splits evicts every graph before its second use, so none is ever captu
 `GGML_CUDA_GRAPH_CACHE_SIZE`, only the idle sweep evicts, as in stock (after 60 s instead of 10 s); the variable still
 sets a cap. The price is memory. Stock keys graphs by their first node and so holds about one per split, while the
 structural keys keep one entry per batch shape used in the last 60 s. Over the 10 dev rounds of section 4.12 without
-padding that was 116 entries and 91 captured graphs, about 200 MiB for the 0.6B model at the 2.3 MiB per graph of
-section 4.11. With the padding of 0007 the same dev rounds needed 43 entries (`graph6`, none evicted, so its cap did
-not apply), and three held-out rounds 36 (section 6).
+padding that was 116 entries and 91 captured graphs, about 200 MiB of VRAM for the 0.6B model at the 2.3 MiB per graph
+of section 4.11. Each entry also holds host memory whether or not it is captured: the node properties that
+`ggml_cuda_graph_update_required` compares, 1,056 bytes per graph node, close to 1 MiB per entry for the 0.6B model. The
+sweep runs every 15 s, so an entry stays 60 to 75 s after its last use. With the padding of 0007 the same dev rounds
+needed 43 entries (`graph6`, none evicted, so its cap did not apply), and three held-out rounds 36 (section 6).
 
 In the configuration of section 4.12 (dev queries, 10 rounds, one session per build with debug logging), 0006 cut
 the distinct cache keys from 88 to 43 with padding and from 234 to 116 without, and, with the cache capped at 64 in
@@ -252,7 +257,8 @@ sizes, so that requests of different lengths share shapes, with +166/-3 lines an
     slots.
 
   A compile-time `#ifdef GGML_USE_CUDA` would miss most of these cases: the define is also set for ROCm and MUSA
-  builds, and it says nothing about offload, device selection or the context.
+  builds, and it says nothing about offload, device selection or the context. The checks read the configuration
+  and not what ggml-cuda does, so a few configurations still pad without captured graphs (section 7).
 
 **When 0007 pays off.** For single-document requests sent one at a time to the 0.6B model, padding cut the
 held-out N=1 P95 by a further 19% against 0001 to 0006 when the requests repeat, and by 25%, with 3% more throughput,
@@ -484,13 +490,16 @@ Change of the FA time (scan, kernel and stream-k fixup) with 0003 and 0004 again
 | 32768 x 2048 | 1 causal sequence | 4362.8 | +0.7% [+0.5, +1.0] |
 | 32768 x 1024 | 1 causal sequence | 2235.5 | +0.4% [+0.1, +0.8] |
 
-Multi-sequence ubatches gain from 0003; single causal sequences whose K/V length is at most twice the query count
-gain from 0004. Longer single sequences, which neither patch speeds up, show the cost of 0003's search: +0.4% to
-+0.9%. During development, 24 rotated repetitions with builds that each contained half of 0003 attributed about a
-quarter of this cost to the longer scan and the rest to the call site; those runs are not archived. `ptxas -v`
-reports the same registers and spills for the kernel as stock (255 registers, 76 bytes of spill stores, 180 bytes of
-spill loads) and the PTX main loop is unchanged, so the call-site share most likely comes from instruction scheduling
-or code layout.
+Multi-sequence ubatches gain mostly from 0003; single causal sequences whose K/V length is at most twice the query count
+gain from 0004. Both multi-sequence cases also meet 0004's condition, so their change includes whole tiles, and this A/B
+has no build with 0003 alone. In the Nsight Compute profile of section 4.10, which flushes L2 before every kernel and so
+gives other times than this table, 0003 alone cut the FA time of the 2304 x 2048 case by 44.4% (363.1 to 201.9 us) and
+0003 with 0004 by 54.3% (to 166.1 us). Longer single sequences, which neither patch speeds up, show the cost of 0003's
+search: +0.4% to +0.9%. During development, 24 rotated repetitions with builds that each contained half of 0003
+attributed about a quarter of this cost to the longer scan and the rest to the call site; those runs are not archived.
+`ptxas -v` reports the same registers and spills for the kernel as stock (255 registers, 76 bytes of spill stores, 180
+bytes of spill loads) and the PTX main loop is unchanged, so the call-site share most likely comes from instruction
+scheduling or code layout.
 
 ### 4.9 Whole-model prefill
 
@@ -572,7 +581,8 @@ Three findings stand out:
   so this comparison is indicative only.
 - **FA per-kernel `nsys` breakdown (`results/profile/fa_nsys_breakdown.txt`, `MODE=nsys scripts/ncu_fa.sh`).** Kernel
   times in us on `test-backend-ops` (`stock` vs `all` = 0003 + 0004). `test-backend-ops perf` replays CUDA Graphs and
-  this capture did not trace graph nodes, so only the launches outside graph replay were recorded: one per kernel at
+  this capture did not trace graph nodes (the script now passes `--cuda-graph-trace=node`), so only the launches
+  outside graph replay were recorded: one per kernel at
   `kv=8192` and four at the other shapes, whose medians are shown. The rows show how a launch splits into its three
   kernels; the rotated A/B of section 4.8 measures the timing differences.
 
@@ -1008,8 +1018,10 @@ it the memory-mapped model file. [Power windows and settings](../results/power/)
 **Setup.** Measured on an Apple M5 MacBook Air (`Mac17,4`, 10 cores: 4 Super and 6 Efficiency, 24 GB unified memory,
 macOS 26.6.2, Metal 4), plugged into AC power with low power mode off and the same `-np 32 -kvu -b 8192 -ub 2048
 -c 32768` flags and frozen ToolRet workload as the RTX 5080 runs. Three `llama-server` binaries were built from
-`b94959a`: Metal `stock`, Metal `patched` (patches `0001` to `0006`), and a pure ggml CPU build (`BACKEND=cpu`,
-`-DGGML_BLAS=OFF`, no Metal or Accelerate). On Metal and CPU, `0003` to `0006` are not compiled in (Metal FA already
+`b94959a`: Metal `stock`, Metal `patched` (patches `0001` to `0006`), and a CPU build (`BACKEND=cpu`,
+`-DGGML_BLAS=OFF`): no Metal and no BLAS backend, so matrix multiplies run in ggml's CPU kernels, while the CPU
+backend still calls Accelerate's vector routines for some element-wise ops (`GGML_ACCELERATE` is on by default, and
+the server logs `ACCELERATE = 1`). On Metal and CPU, `0003` to `0006` are not compiled in (Metal FA already
 skips fully masked blocks), so this isolates the server patches `0001` and `0002`. Both Metal and CPU patched servers
 evaluate `550,964` prompt tokens per held-out session instead of stock's `898,150` (-38.7%), matching CUDA.
 
@@ -1048,13 +1060,13 @@ every Apple Silicon configuration against the RTX 5080 CUDA F16 reference (`resu
 | 0.6B Q4_K_M (imatrix), Metal patched | RTX 5080 F16 | fail | 0.90 / 0.95 | 1 / 1 | 3.44 | 0.813 | +0.0079 |
 | 0.6B Q4_K_M (no imatrix), Metal patched | RTX 5080 F16 | pass | 0.95 / 1.00 | 0 / 0 | 3.15 | 0.807 | +0.0148 |
 | 0.6B IQ4_XS (imatrix), Metal patched | RTX 5080 F16 | fail | 0.90 / 0.95 | 1 / 1 | 4.53 | 0.797 | +0.0276 |
-| 0.6B Q8_0, pure ggml CPU patched | RTX 5080 F16 | pass | 0.95 / 1.00 | 0 / 0 | 0.58 | 0.954 | +0.0019 |
+| 0.6B Q8_0, CPU patched | RTX 5080 F16 | pass | 0.95 / 1.00 | 0 / 0 | 0.58 | 0.954 | +0.0019 |
 | 4B Q8_0, Metal patched | M5 4B Q8_0 stock | pass | 1.00 / 1.00 | 0 / 0 | 0.02 | 1.000 | +0.0000 |
 | 4B Q4_K_M (imatrix), Metal patched | M5 4B Q8_0 stock | fail | 0.95 / 1.00 | 1 / 0 | 2.62 | 0.856 | +0.0000 |
 | 4B Q4_K_M (imatrix), q8_0 KV, Metal patched | M5 4B Q8_0 stock | fail | 0.95 / 1.00 | 1 / 0 | 2.65 | 0.853 | +0.0000 |
 
 Every accuracy outcome from section 4.15 reproduced on Apple Silicon down to the flipped query IDs. Metal F16 and Q8_0
-matched the CUDA F16 reference with 1.00 top-1 agreement and zero flips; pure ggml CPU Q8_0 passed with 1 near-tie flip
+matched the CUDA F16 reference with 1.00 top-1 agreement and zero flips; CPU Q8_0 passed with 1 near-tie flip
 at N=8 (`metatool_which_query_80`, reference margin 0.394 logit) and 1.00 top-1 at N=32. The dev-imatrix `Q4_K_M` and
 `IQ4_XS` models failed on `apibank_query_64` (N=8 and N=32 on 0.6B, N=8 on 4B), while the 0.6B no-imatrix control
 passed with zero decisive flips. Comparing `q8_0` KV directly against F16 KV on the same Metal weights changed zero
@@ -1074,7 +1086,7 @@ throttling on 0.6B Q8_0:
 | 0.6B Q8_0, Metal patched | 25 s | 1.70 | 54.42 | 17.68 W (0.91 / 16.78) | 324.9 mJ | 1,099.5 ms | 3,584 MiB | 3,789 MiB |
 | 0.6B Q8_0, q8_0 KV, Metal patched | 25 s | 1.50 | 47.89 | 16.92 W (0.91 / 16.01) | 353.2 mJ | 1,203.3 ms | 1,904 MiB | 2,150 MiB |
 | 0.6B Q4_K_M, Metal patched | 25 s | 1.53 | 48.97 | 17.54 W (0.89 / 16.65) | 358.2 mJ | 1,173.1 ms | 3,584 MiB | 3,789 MiB |
-| 0.6B Q8_0, pure ggml CPU patched | 120 s | 0.17 | 5.49 | 13.84 W (13.84 / 0.00) | 2,520.3 mJ | 10,104.8 ms | 3,584 MiB | 4,301 MiB |
+| 0.6B Q8_0, CPU patched | 120 s | 0.17 | 5.49 | 13.84 W (13.84 / 0.00) | 2,520.3 mJ | 10,104.8 ms | 3,584 MiB | 4,301 MiB |
 | 4B Q8_0, Metal stock | 120 s | 0.13 | 4.17 | 11.17 W (0.47 / 10.70) | 2,676.2 mJ | 11,641.7 ms | 4,608 MiB | 4,813 MiB |
 | 4B Q8_0, Metal patched | 120 s | 0.23 | 7.27 | 10.55 W (0.26 / 10.29) | 1,450.3 mJ | 8,381.6 ms | 4,608 MiB | 4,813 MiB |
 | 4B Q4_K_M, q8_0 KV, Metal patched | 120 s | 0.21 | 6.69 | 10.17 W (0.32 / 9.85) | 1,520.5 mJ | 9,589.0 ms | 2,448 MiB | 2,662 MiB |
@@ -1085,7 +1097,7 @@ throttling on 0.6B Q8_0:
   37.2% (517.1 to 324.9 mJ/doc). In the 120 s 4B windows (both spending 46% to 48% of samples in `Heavy` thermal
   pressure at 10.6 to 11.2 W), raw energy per document fell 45.8% (2,676.2 to 1,450.3 mJ/doc); `patch-4b-q8` happened to
   draw 15 MetaTool and 13 APIBank queries against `stock-4b-q8`'s 8 and 8, and weighting the two domains equally puts
-  the 4B reduction at 43.0% (2,672.0 to 1,522.5 mJ/doc). Pure ggml CPU drew 13.84 W CPU and 0.00 W GPU (confirming zero
+  the 4B reduction at 43.0% (2,672.0 to 1,522.5 mJ/doc). The CPU build drew 13.84 W CPU and 0.00 W GPU (confirming zero
   Metal offload) and used 2,520.3 mJ/doc, 7.8x Metal patched at 9.9x lower throughput. ANE power was 0.00 W in all
   windows, and idle SoC power ranged from 0.05 to 0.54 W.
 - **Unified memory.** On Metal, `llama.cpp` reserved 4,706 MiB (0.6B) to 5,054 MiB (4B) of virtual compute scratch
@@ -1148,7 +1160,7 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
 - **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on Apple M5 Metal
-  (`results/tests/server-tests-m5-metal.txt`) and on the pure ggml Apple M5 CPU build
+  (`results/tests/server-tests-m5-metal.txt`) and on the Apple M5 CPU build
   (`results/tests/server-tests-m5-cpu.txt`); the current versions of the concurrent and prompt-cache tests have not yet
   run on CUDA. On stock the 6 tests that expect sharing fail on the token counts, as
   they should, and the others pass (`results/tests/server-tests-m5-metal-stock.txt`). The CUDA runs in `results/tests/`
@@ -1156,7 +1168,12 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   a prefix was shared and so also passed on stock (`results/tests/server-tests-stock.txt`, 4 failures). They load
   Qwen3-Reranker-0.6B, so they are marked `slow`; upstream's other rerank tests use a non-causal model, which never
   shares. During development a temporary assertion required every finished rerank task's sequence to span exactly the
-  positions of its prompt; it held through the tests, the benchmark load and the mixed load.
+  positions of its prompt; it held through the tests, the benchmark load and the mixed load. The standalone
+  `upstream/0001` on `4663f9c` passes its 9 slow tests and its `test-server-component` case on Apple M5 Metal, and
+  stock `4663f9c` fails the same 6 sharing tests on the token counts
+  (`results/tests/server-tests-upstream-0001-4663f9c-m5.txt`, `server-tests-upstream-stock-4663f9c-m5.txt` and
+  `test-server-component-upstream-0001-4663f9c-m5.txt`). Between `b94959a` and `4663f9c`, only commit `225a5345b`
+  changes batching, in the branch for slots that cannot split, which a slot that shares a prefix never reaches.
 - **Scores.** Sharing changes how sequences are batched, which changes rounding (`results/tests/score-batching.txt`).
   Sent together instead of one at a time, the 32 documents of a request move by up to 0.62 in logit space in stock
   and by up to 0.77 with the patches, with nearly the same distribution (P95 0.25 and 0.23). The largest change, on
@@ -1238,9 +1255,10 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   section). Matching vLLM on exact repeats would require keeping each request's whole-prompt KV across requests, which
   llama.cpp's server does not do for rerank tasks.
 - The 0007 guard decides from the configuration at startup. It does not detect GPUs older than Volta or
-  `GGML_CUDA_POOL_DEBUG`, under which ggml-cuda captures no graphs while the server still pads; a default device list
-  that mixes CUDA with another GPU backend such as Vulkan (without `--device`, only RPC servers are detected); or the
-  multi-GPU split modes `row` and `tensor`, which were not tested. When a padded decode finds no KV slot, the server
+  `GGML_CUDA_POOL_DEBUG`, under which ggml-cuda captures no graphs while the server still pads; `-sm none -mg -1`,
+  which keeps the whole model on the CPU; a default device list that mixes CUDA with another GPU backend such as
+  Vulkan (without `--device`, only RPC servers are detected); or the multi-GPU split modes `row` and `tensor`, which
+  were not tested. When a padded decode finds no KV slot, the server
   first clears the cached prompts of idle slots, as for any failed decode, and then retries without padding; the
   unpadded decode alone might have fit without clearing them.
 - The padding of 0007 is a tail optimization for single-document requests on a small model. Against 0001 to 0006, it

@@ -1,0 +1,8 @@
+pytest -m slow -k 'shared_prefix or tokenize_query_once' unit/test_rerank.py -q -rfEs, server: stock-4663f9c-m5 (stock 4663f9c, metal, tests from upstream/0001, llama-server sha256 fd450490a99f7ceaad02b904723f539f66c4cd84394f0c343e8baa7078d52dc6, shared libraries sha256 f81177b0e574f73a2a961b4fa608de55d40378e9d6848d13ff22f7bfbbcaed14 (25 files), test_rerank.py sha256 28e5bef2dc6af5b576c002daf194458c15e00a26666bcb9bb1f7684914120c4b)
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[8-256-True-documents0-True] - assert (871.0 < 871) == True
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[3-256-True-documents1-True] - assert (871.0 < 871) == True
+FAILED unit/test_rerank.py::test_rerank_shared_prefix[4-64-True-documents2-True] - assert (452.0 < 452) == True
+FAILED unit/test_rerank.py::test_rerank_shared_prefix_token_counts - assert [0.0, 0.0] == [66, 462]
+FAILED unit/test_rerank.py::test_rerank_shared_prefix_concurrent - assert (7016.0 - 3508.0) < 3508
+FAILED unit/test_rerank.py::test_rerank_shared_prefix_skips_prompt_cache[True] - assert (1815.0 < 1815) == True
+6 failed, 3 passed, 18 deselected in 21.93s

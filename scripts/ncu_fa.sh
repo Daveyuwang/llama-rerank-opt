@@ -15,6 +15,8 @@
 #                        -> Manage GPU Performance Counters, followed by `wsl --shutdown`.
 #   MODE=nsys:           runs Nsight Systems per-kernel GPU time and launch count breakdown
 #                        (flash_attn_mask_to_KV_max vs flash_attn_ext_f16 vs flash_attn_stream_k_fixup).
+#                        test-backend-ops perf replays CUDA Graphs, so the trace records graph nodes
+#                        (--cuda-graph-trace=node); without it only the launches before capture appear.
 set -euo pipefail
 out=${1:?usage: ncu_fa.sh OUT_DIR NAME=TEST_BACKEND_OPS_BIN ...}
 shift
@@ -88,7 +90,7 @@ for spec in "$@"; do
         else
             echo "=== NSYS FA breakdown: $name / $sname ==="
             "$NSYS" profile --force-overwrite=true -o "$out/nsys_${name}_${sname}" \
-                --trace=cuda --sample=none --cpuctxsw=none \
+                --trace=cuda --sample=none --cpuctxsw=none --cuda-graph-trace=node \
                 "$bin" perf -o FLASH_ATTN_EXT -b CUDA0 -p "$regex" > "$out/perf_${name}_${sname}.txt" 2>&1
             "$NSYS" export --force-overwrite=true --type=sqlite \
                 -o "$out/nsys_${name}_${sname}.sqlite" "$out/nsys_${name}_${sname}.nsys-rep" >/dev/null 2>&1
