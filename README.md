@@ -116,10 +116,10 @@ padding measure the CUDA Graph patches.
   45.8% in a 120 s 4B window (43.0% domain-balanced), and 30.4% over a 300 s sustained fanless thermal run (32.7% in
   the thermally settled final minute); a `q8_0` KV cache cuts peak physical footprint by 43% to 45% with zero top-1
   flips. [Apple Silicon results](docs/report.md#417-apple-silicon-m5-metal-and-cpu)
-- Correctness: all 4,464 FA cases of test-backend-ops pass (the two cases for a scan bitmap of several words were
-  corrected afterwards and have not run on CUDA, report section 6); the new server tests show that shared and separate
-  evaluation give the same scores (up to the rounding that batching changes in stock too), that exactly the shared
-  tokens are skipped, and that the query part tokenized once gives bit-identical scores.
+- All 4,464 Flash Attention cases pass against the CPU reference on the RTX 5080, including both multi-word bitmap
+  cases. The 12 rerank server tests pass on CUDA, Metal and CPU. They check the number of shared tokens skipped,
+  score agreement under batching and bit-identical scores when tokenizing the query once.
+  [Correctness results](docs/report.md#6-correctness)
 
 ## When it helps
 

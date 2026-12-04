@@ -1,3 +1,11 @@
+GPU: NVIDIA GeForce RTX 5080, WSL2, driver 617.42
+NVIDIA Nsight Systems version 2026.6.1.251-266139333969v0
+MODE=nsys bash scripts/ncu_fa.sh OUT stock=STOCK_TEST_BACKEND_OPS all=GRAPH6_TEST_BACKEND_OPS
+stock: b94959a with benchmark cases from 0003
+stock binary sha256: 38cbf870cb2e61a0d99626073437a3bff046ebbbad418eafc6c589675fb30794
+all: graph6, FA kernels from 0003 + 0004
+all binary sha256: 4ac4407c354d07e970b02779c126d99663df3c09629f568df2f08d034ce00d0f
+Each duration is a per-kernel median after discarding its first five launches. The sum adds the unrounded medians. fixup_calls includes all launches.
 === NSYS FA breakdown: stock / multiseq_prefix ===
 === NSYS FA breakdown: stock / short_causal ===
 === NSYS FA breakdown: stock / long_causal ===
@@ -6,9 +14,9 @@
 === NSYS FA breakdown: all / long_causal ===
 shape            build    |  scan(us)  main(us) fixup(us) |   sum(us) fixup_calls
 ----------------------------------------------------------------------------------
-long_causal      all      |     11.65   1091.20     12.99 |   1115.84           1
-long_causal      stock    |      7.78   1080.44     12.96 |   1101.18           1
-multiseq_prefix  all      |      7.90    126.36      0.00 |    134.26           0
-multiseq_prefix  stock    |      5.23    327.05     12.53 |    344.81           4
-short_causal     all      |      4.59    222.36      0.00 |    226.95           0
-short_causal     stock    |      4.30    286.60     12.42 |    303.32           4
+long_causal      all      |     10.98   1096.32     13.22 |   1120.51         831
+long_causal      stock    |      7.14   1088.45     13.19 |   1108.77         838
+multiseq_prefix  all      |      7.36    125.03      0.00 |    132.39           0
+multiseq_prefix  stock    |      5.06    321.58     12.42 |    339.05        2731
+short_causal     all      |      4.58    216.73      0.00 |    221.30           0
+short_causal     stock    |      4.29    287.78     12.42 |    304.49        3007

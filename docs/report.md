@@ -598,10 +598,9 @@ section 4.11.
 In the vLLM traces a single-document request leaves one GPU burst, but the seven N=32 requests leave 2 (APC off) or 8
 (APC on), so the bursts cannot be paired with the requests by count. The vLLM `nsys` columns come from
 `nsys_analyze.py --gap-ms 12.0 --min-kernels 20` (the options of `nsys_rerank.sh` for vLLM) with `--skip 12` (APC off)
-and `--skip 13` (APC on), which drop the startup bursts, pair the
-single-document requests one to one and report the N=32 requests together (`results/profile/vllm_nsys_summary.txt`).
-The committed `nsys_vllm_*.nsys.{txt,json}` came from an earlier version of the script, which skipped as many bursts as
-made the counts equal and so paired the vLLM bursts with the wrong requests.
+and `--skip 13` (APC on). The per-request records pair all 28 single-document requests in each trace after dropping
+startup bursts. Each record set ends with one aggregate for the seven N=32 requests.
+[APC off](../results/profile/nsys_vllm_apc_off_graph.nsys.txt) · [APC on](../results/profile/nsys_vllm_apc_on_graph.nsys.txt)
 
 The vLLM `nsys` columns leave out attention. In both vLLM traces the steady-state request bursts (253, 281 or 309
 kernels) contain no FlashAttention kernels; `flash_fwd_splitkv_kernel` appears only in the bursts recorded during
@@ -624,24 +623,24 @@ Three findings stand out:
   46.3 ms. vLLM APC-ON took a median of 52.4 ms on the cold `metatool` requests of the first trace and 38.4 ms (P50)
   in the held-out runs. These are separate runs, and the prompts of the later trace are 64 tokens longer per request,
   so this comparison is indicative only.
-- **FA per-kernel `nsys` breakdown (`results/profile/fa_nsys_breakdown.txt`, `MODE=nsys scripts/ncu_fa.sh`).** Kernel
-  times in us on `test-backend-ops` (`stock` vs `all` = 0003 + 0004). `test-backend-ops perf` replays CUDA Graphs and
-  this capture did not trace graph nodes (the script now passes `--cuda-graph-trace=node`), so only the launches
-  outside graph replay were recorded: one per kernel at
-  `kv=8192` and four at the other shapes, whose medians are shown. The rows show how a launch splits into its three
-  kernels; the rotated A/B of section 4.8 measures the timing differences.
+- **FA per-kernel times during CUDA Graph replay.** Nsight Systems traced individual graph nodes in
+  `test-backend-ops perf` on the RTX 5080. Each row sums the median durations of the scan, attention and fixup
+  kernels after discarding the first five launches of each kernel. The launch count includes those first five and
+  applies to each kernel present. Both binaries match those used for the stock and combined FA hardware counters
+  below. Section 4.8 gives the rotated timing comparison.
+  [Run settings and summary](../results/profile/fa_nsys_breakdown.txt) · [Per-launch timings](../results/profile/fa_nsys_launches.tsv.gz)
 
-| Shape | Build | `mask_to_KV_max` (us) | `flash_attn_ext_f16` (us) | `stream_k_fixup` (us) | Sum (us) | Fixup launches |
+| Shape | Build | `mask_to_KV_max` (us) | `flash_attn_ext_f16` (us) | `stream_k_fixup` (us) | Sum (us) | Launches per kernel |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `kv=2304, nb=2048, seqs=9, prefix=96` | stock | 5.23 | 327.05 | 12.53 | 344.81 | 4 |
-| `kv=2304, nb=2048, seqs=9, prefix=96` | all | 7.90 | 126.36 | 0.00 | 134.26 (-61.1%) | 0 |
-| `kv=2048, nb=2048, seqs=1, prefix=0` | stock | 4.30 | 286.60 | 12.42 | 303.32 | 4 |
-| `kv=2048, nb=2048, seqs=1, prefix=0` | all | 4.59 | 222.36 | 0.00 | 226.95 (-25.2%) | 0 |
-| `kv=8192, nb=2048, seqs=1, prefix=0` | stock | 7.78 | 1080.44 | 12.96 | 1101.18 | 1 |
-| `kv=8192, nb=2048, seqs=1, prefix=0` | all | 11.65 | 1091.20 | 12.99 | 1115.84 (+1.3%) | 1 |
+| `kv=2304, nb=2048, seqs=9, prefix=96` | stock | 5.06 | 321.58 | 12.42 | 339.05 | 2,731 |
+| `kv=2304, nb=2048, seqs=9, prefix=96` | all | 7.36 | 125.03 | absent | 132.39 (-61.0%) | 6,499 |
+| `kv=2048, nb=2048, seqs=1, prefix=0` | stock | 4.29 | 287.78 | 12.42 | 304.49 | 3,007 |
+| `kv=2048, nb=2048, seqs=1, prefix=0` | all | 4.58 | 216.73 | absent | 221.30 (-27.3%) | 4,069 |
+| `kv=8192, nb=2048, seqs=1, prefix=0` | stock | 7.14 | 1088.45 | 13.19 | 1108.77 | 838 |
+| `kv=8192, nb=2048, seqs=1, prefix=0` | all | 10.98 | 1096.32 | 13.22 | 1120.51 (+1.1%) | 831 |
 
-  In the single recorded `kv=8192` launch, the scan is 3.87 us slower and the main kernel 10.76 us slower than stock
-  (+14.7 us in total). Over the rotated repetitions of section 4.8 the FA time at 8192 x 2048 changed by
+  At `kv=8192`, the scan took 3.84 us longer and the main kernel 7.87 us longer than stock.
+  Over the rotated repetitions of section 4.8 the FA time at 8192 x 2048 changed by
   +0.8% [+0.0, +1.7].
 - **FA hardware-counter attribution (`results/profile/fa_ncu_summary.txt`, `MODE=ncu scripts/ncu_fa.sh`).** Nsight
   Compute 2026.4.0 (`--clock-control none --replay-mode kernel --cache-control all --launch-skip 3 --launch-count 9`,
@@ -1200,24 +1199,23 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
 
 ## 6. Correctness
 
-- **FA numerics.** All 4,464 `FLASH_ATTN_EXT` cases of test-backend-ops, compared with the CPU backend, pass on a
-  build of b94959a with the patches, including the new multi-sequence, shared-prefix and leading-hidden-position cases
-  and the kv_rows cases with several sequences in one list (`results/tests/test-backend-ops-fa.txt`). That run had the
-  two multi-word cases at 256 queries, where one slice without kv_rows is not scanned, so it did not test the bitmap of
-  several words. The cases now use 1024 queries, which the scan covers; they have not yet run on CUDA.
+- **FA numerics.** All 4,464 `FLASH_ATTN_EXT` cases pass against the CPU reference on the RTX 5080 with patches
+  0001 to 0006 on b94959a. They cover multiple sequences, shared prefixes, hidden leading positions and several
+  sequences in one kv_rows list. The two multi-word bitmap cases use 1,024 queries each. Separate Nsight traces
+  confirm that both launch the masked-block scan. It uses two 32-bit words at 12,288 K/V positions and three at
+  20,480. [Case results and kernel traces](../results/tests/test-backend-ops-fa-rtx5080.txt) · [Full test log](../results/tests/test-backend-ops-fa-rtx5080.log.gz)
 - **The tests reach the skipping paths.** During development three deliberately injected errors were each caught
   by the new cases: ending every CUDA block one K/V unit early, shortening the order after the hole by one block,
   and shortening the order from `KV_min` by one block. The cases without GQA passed under all three, as they should,
   since that kernel does not skip.
-- **Server tests.** The 12 new tests of 0001 and 0002 in `test_rerank.py` pass on Apple M5 Metal
-  (`results/tests/server-tests-m5-metal.txt`) and on the Apple M5 CPU build
-  (`results/tests/server-tests-m5-cpu.txt`); the current versions of the concurrent and prompt-cache tests have not yet
-  run on CUDA. On stock the 6 tests that expect sharing fail on the token counts, as
-  they should, and the others pass (`results/tests/server-tests-m5-metal-stock.txt`). The CUDA runs in `results/tests/`
-  used an earlier version of two of these tests, the concurrent one and the prompt-cache one, which did not check that
-  a prefix was shared and so also passed on stock (`results/tests/server-tests-stock.txt`, 4 failures). They load
-  Qwen3-Reranker-0.6B, so they are marked `slow`; upstream's other rerank tests use a non-causal model, which never
-  shares. During development a temporary assertion required every finished rerank task's sequence to span exactly the
+- **Server tests.** All 12 tests of 0001 and 0002 pass on the RTX 5080 (`split6`), Apple M5 Metal and Apple M5 CPU
+  with Qwen3-Reranker-0.6B. On both stock GPU builds, the same six tests fail on the prompt-token counts and the
+  other six pass. The concurrent test detects sharing under overlapping requests. The prompt-cache test detects
+  sharing with unified KV and checks that split KV evaluates every prompt token.
+  [CUDA patched](../results/tests/server-tests-rtx5080-split6.txt) · [CUDA stock](../results/tests/server-tests-rtx5080-stock.txt) · [M5 Metal](../results/tests/server-tests-m5-metal.txt) · [M5 CPU](../results/tests/server-tests-m5-cpu.txt) · [M5 stock](../results/tests/server-tests-m5-metal-stock.txt)
+
+  The Qwen3 tests are marked `slow`. Upstream's other rerank tests use a non-causal model, which never shares.
+  During development a temporary assertion required every finished rerank task's sequence to span exactly the
   positions of its prompt; it held through the tests, the benchmark load and the mixed load. The standalone
   `upstream/0001` on `4663f9c` passes its 9 slow tests and its `test-server-component` case on Apple M5 Metal, and
   stock `4663f9c` fails the same 6 sharing tests on the token counts

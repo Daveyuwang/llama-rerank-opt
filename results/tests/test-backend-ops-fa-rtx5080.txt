@@ -1,0 +1,17 @@
+test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0
+RTX 5080 under WSL2, NVIDIA driver 617.42, CUDA 13.0, sm_120a Release
+llama.cpp b94959a64d011915d77a5381c7d4846dcda99530, patches 0001 to 0006
+test-backend-ops sha256 bb53d41b6caa80885fde6b38a02eac93222a54a56e86de34f2e3e8e02481ac44
+tests/test-backend-ops.cpp sha256 7b9e7ff5cf221e4c2178ebfe3ae9136a33355a5c5b44fa02cab18ade11677168
+
+FLASH_ATTN_EXT(hsk=128,hsv=128,nh=8,nr23=[2,1],kv=12288,nb=1024,mask=1,sinks=0,max_bias=0.000000,logit_softcap=0.000000,prec=f32,type_K=f16,type_V=f16,permute=[0,1,2,3],kv_view=1,v_is_view_of_k=0,n_kv_max=0,q_head_padding=0,mask_heads=1,n_seq_diag=9,n_prefix_diag=96): OK
+FLASH_ATTN_EXT(hsk=128,hsv=128,nh=8,nr23=[2,1],kv=20480,nb=1024,mask=1,sinks=0,max_bias=0.000000,logit_softcap=0.000000,prec=f32,type_K=f16,type_V=f16,permute=[0,1,2,3],kv_view=1,v_is_view_of_k=0,n_kv_max=0,q_head_padding=0,mask_heads=1,n_seq_diag=2,n_prefix_diag=96): OK
+
+4464/4464 tests passed
+Backend CUDA0: OK
+
+Nsight Systems 2026.6.1, one correctness case per trace (--trace=cuda --cuda-graph-trace=node).
+Run the test command above with -p "kv=12288,nb=1024,.*n_seq_diag=9,n_prefix_diag=96$" or
+-p "kv=20480,nb=1024,.*n_seq_diag=2,n_prefix_diag=96$". Both filtered runs passed 1/1.
+kv=12288, nb=1024: 1 launch, 8 bytes dynamic shared memory, void flash_attn_mask_to_KV_max<(int)32, (bool)1>(const __half2 *, int *, int, long, long)
+kv=20480, nb=1024: 1 launch, 12 bytes dynamic shared memory, void flash_attn_mask_to_KV_max<(int)32, (bool)1>(const __half2 *, int *, int, long, long)

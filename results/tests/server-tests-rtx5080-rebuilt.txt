@@ -1,0 +1,2 @@
+pytest -m slow -k 'shared_prefix or tokenize_query_once or graph' unit/test_rerank.py -q -rfEs, server: rtx5080-rebuilt (rebuilt 0001 to 0006 on b94959a, RTX 5080 WSL2 CUDA, -ngl 99, llama-server sha256 580715fd316f18f5f6fa81682ac1ca6c4dfa092c58cb0b09f05970ead1d2115e, test_rerank.py sha256 734164bc9be4cc435dec1eb575a3f3676743af1786bb235c276e03638ed05a5a)
+14 passed, 18 deselected in 14.12s
