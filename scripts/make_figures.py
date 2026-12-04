@@ -16,8 +16,6 @@ from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
-import matplotlib.gridspec as gridspec
-import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -25,12 +23,13 @@ REPO = Path(__file__).resolve().parent.parent
 RESULTS = REPO / "results"
 OUT_DIR = REPO / "docs" / "figures"
 
-# Colorblind-safe palette with distinct grayscale luminance
-C_STOCK = "#7B8794"   # slate gray
+# At a 640 CSS-pixel display width, 10 points on a 6.4-inch canvas occupy about 14 pixels.
+FIG_WIDTH = 6.4
+C_STOCK = "#596B7C"   # slate gray
 C_SRV = "#4A90D9"     # mid blue (0001-0002)
 C_PATCH = "#164E87"   # deep cobalt (0001-0004 / patched)
 C_GRAPH = "#0E7C7B"   # teal (0001-0006 graph cache)
-C_PAD = "#D95F02"     # warm orange (optional 0007 padding / fail marker)
+C_PAD = "#BC520B"     # warm orange (optional 0007 padding / fail marker)
 C_VLLM = "#6A4C93"    # muted plum (vLLM reference)
 C_CPU = "#A06CD5"     # soft violet (CPU)
 C_FAIL = "#C0392B"    # crimson (decisive flip / broken)
@@ -42,24 +41,25 @@ C_MUTED = "#4B5563"
 def configure_style() -> None:
     plt.rcParams.update({
         "font.family": "sans-serif",
-        "font.sans-serif": ["Helvetica Neue", "DejaVu Sans", "Arial"],
-        "font.size": 9.5,
-        "axes.titlesize": 10.5,
+        "font.sans-serif": ["DejaVu Sans"],
+        "font.size": 10,
+        "text.color": C_TEXT,
+        "axes.titlesize": 12,
         "axes.titleweight": "bold",
-        "axes.labelsize": 9.5,
+        "axes.labelsize": 10,
         "axes.edgecolor": "#CBD5E1",
         "axes.linewidth": 0.8,
         "axes.labelcolor": C_TEXT,
         "xtick.color": C_TEXT,
         "ytick.color": C_TEXT,
-        "xtick.labelsize": 8.8,
-        "ytick.labelsize": 8.8,
-        "legend.fontsize": 8.2,
+        "xtick.labelsize": 9.5,
+        "ytick.labelsize": 9.5,
+        "legend.fontsize": 9.5,
         "legend.frameon": False,
         "figure.facecolor": "white",
         "axes.facecolor": "white",
         "savefig.facecolor": "white",
-        "savefig.dpi": 250,
+        "savefig.dpi": 320,
     })
 
 
@@ -72,6 +72,13 @@ def clean_axes(ax, grid_axis: str = "y") -> None:
     ax.spines["right"].set_visible(False)
     ax.grid(axis=grid_axis, color=C_GRID, linewidth=0.7, linestyle="-", zorder=0)
     ax.set_axisbelow(True)
+
+
+def panel_heading(ax, title, columns):
+    """Keep the legend in its own line between the heading and the data."""
+    ax.set_title(title, loc="left", pad=28)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.005), ncol=columns, borderaxespad=0,
+              handlelength=0.95, handletextpad=0.4, columnspacing=1.0)
 
 
 def fig1_cross_platform() -> None:
@@ -92,100 +99,69 @@ def fig1_cross_platform() -> None:
     pad_4b_nopad = load_json("padding-holdout/4b-ab-all-nopad.json")["N1/all"]
     pad_4b_pad = load_json("padding-holdout/4b-ab-all-pad.json")["N1/all"]
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.8, 4.45), gridspec_kw={"width_ratios": [1.28, 1.02, 1.02]})
-    fig.subplots_adjust(left=0.055, right=0.985, top=0.84, bottom=0.19, wspace=0.27)
+    fig = plt.figure(figsize=(FIG_WIDTH, 6.6))
+    top = fig.add_gridspec(1, 1, left=0.12, right=0.975, top=0.90, bottom=0.58)
+    ax = fig.add_subplot(top[0])
+    clean_axes(ax)
 
-    # --- Left panel: RTX 5080 CUDA N=32 P95 latency ---
-    ax = axes[0]
-    clean_axes(ax, "y")
-    x0 = np.array([0.0, 1.30])
-    w = 0.255
-
-    bars_06 = [
-        (-1.5 * w, ab06_all["a_p95"], C_STOCK, "", "Stock"),
-        (-0.5 * w, ab06_srv["b_p95"], C_SRV, f"+{ab06_srv['throughput_change']*100:.0f}%", "0001-0002"),
-        (0.5 * w, ab06_all["b_p95"], C_PATCH, f"+{ab06_all['throughput_change']*100:.0f}%", "0001-0004"),
-        (1.5 * w, ab06_vllm["b_p95"], C_VLLM, f"+{ab06_vllm['throughput_change']*100:.0f}%", "vLLM bf16"),
+    # Each model group has its own stock reference. Server-only was measured on 0.6B.
+    builds = [
+        ("Stock", C_STOCK, "a_p95", [(-0.36, ab06_all), (1.02, ab4b_all)]),
+        ("0001–0002", C_SRV, "b_p95", [(-0.12, ab06_srv)]),
+        ("0001–0004", C_PATCH, "b_p95", [(0.12, ab06_all), (1.26, ab4b_all)]),
+        ("vLLM bf16", C_VLLM, "b_p95", [(0.36, ab06_vllm), (1.50, ab4b_vllm)]),
     ]
-    for dx, val, col, note, lbl in bars_06:
-        ax.bar(x0[0] + dx, val, width=w * 0.86, color=col, edgecolor="white", linewidth=0.5, label=lbl, zorder=3)
-        top_txt = f"{val:.0f}\n({note})" if note else f"{val:.0f}"
-        ax.text(x0[0] + dx, val + 15, top_txt, ha="center", va="bottom", fontsize=7.5, color=C_TEXT, linespacing=1.15)
+    for build, color, metric, entries in builds:
+        bars = ax.bar([x for x, _ in entries], [row[metric] for _, row in entries],
+                      width=0.20, color=color, label=build)
+        values = [f"{row[metric]:.0f}" for _, row in entries]
+        if build != "Stock":
+            values = [f"{value}\n({row['throughput_change']:+.0%})"
+                      for value, (_, row) in zip(values, entries)]
+        ax.bar_label(bars, labels=values, padding=3, linespacing=1.05)
+    ax.set_xticks([0, 1.26], ["Qwen3-Reranker-0.6B", "Qwen3-Reranker-4B"])
+    ax.set_ylabel("P95 latency (ms)")
+    ax.set_ylim(0, 850)
+    panel_heading(ax, "RTX 5080 CUDA · N=32", 4)
 
-    bars_4b = [
-        (-1.0 * w, ab4b_all["a_p95"], C_STOCK, ""),
-        (0.0 * w, ab4b_all["b_p95"], C_PATCH, f"+{ab4b_all['throughput_change']*100:.0f}%"),
-        (1.0 * w, ab4b_vllm["b_p95"], C_VLLM, f"+{ab4b_vllm['throughput_change']*100:.0f}%"),
-    ]
-    for dx, val, col, note in bars_4b:
-        ax.bar(x0[1] + dx, val, width=w * 0.86, color=col, edgecolor="white", linewidth=0.5, zorder=3)
-        top_txt = f"{val:.0f}\n({note})" if note else f"{val:.0f}"
-        ax.text(x0[1] + dx, val + 15, top_txt, ha="center", va="bottom", fontsize=7.5, color=C_TEXT, linespacing=1.15)
+    # Horizontal groups leave room for paired values in the two narrower panels.
+    lower = fig.add_gridspec(1, 2, left=0.115, right=0.975, bottom=0.085, top=0.415, wspace=0.39)
+    ax = fig.add_subplot(lower[0])
+    clean_axes(ax, "x")
+    scopes = ["N32/metatool", "N32/apibank", "N32/all"]
+    centers = np.arange(len(scopes))
+    for offset, summary, model, color in [(-0.21, m5_06, "0.6B", C_SRV), (0.21, m5_4b, "4B", C_PATCH)]:
+        gains = [summary[k]["throughput_change"] for k in scopes]
+        bars = ax.barh(centers + offset, np.array(gains) * 100, height=0.34, color=color, label=model)
+        ax.bar_label(bars, labels=[f"{gain:+.0%}\n({summary[k]['p95_change']:+.0%})"
+                                   for gain, k in zip(gains, scopes)], padding=3, linespacing=1.0)
+    ax.set_yticks(centers, ["MetaTool", "APIBank", "All"])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 333)
+    ax.set_xticks([0, 100, 200, 300])
+    ax.set_xlabel("Throughput gain (%)")
+    panel_heading(ax, "Apple M5 Metal · N=32", 2)
 
-    ax.set_xticks(x0)
-    ax.set_xticklabels(["Qwen3-Reranker-0.6B", "Qwen3-Reranker-4B"])
-    ax.set_xlim(-0.58, 1.82)
-    ax.set_ylabel("N=32 P95 latency (ms)")
-    ax.set_ylim(0, 865)
-    ax.set_title("RTX 5080 CUDA N=32 P95", pad=16)
-    ax.legend(loc="upper left", ncol=2, columnspacing=0.9, handlelength=1.1, bbox_to_anchor=(0.0, 1.02))
-    ax.text(0.5, -0.17, "Parentheses show throughput gain over stock", transform=ax.transAxes,
-            ha="center", va="top", fontsize=7.8, color=C_MUTED)
-
-    # --- Middle panel: Apple M5 Metal N=32 throughput gain (0001-0002) ---
-    ax = axes[1]
-    clean_axes(ax, "y")
-    scopes = [("N32/metatool", "MetaTool"), ("N32/apibank", "APIBank"), ("N32/all", "All")]
-    xm = np.arange(len(scopes))
-    wm = 0.35
-    v06 = [m5_06[k]["throughput_change"] * 100 for k, _ in scopes]
-    v4b = [m5_4b[k]["throughput_change"] * 100 for k, _ in scopes]
-    p95_06 = [m5_06[k]["p95_change"] * 100 for k, _ in scopes]
-    p95_4b = [m5_4b[k]["p95_change"] * 100 for k, _ in scopes]
-
-    ax.bar(xm - wm / 2, v06, width=wm * 0.88, color=C_SRV, edgecolor="white", linewidth=0.5, label="0.6B Q8_0", zorder=3)
-    ax.bar(xm + wm / 2, v4b, width=wm * 0.88, color=C_PATCH, edgecolor="white", linewidth=0.5, label="4B Q8_0", zorder=3)
-    for i in range(len(scopes)):
-        ax.text(xm[i] - wm / 2, v06[i] + 5, f"+{v06[i]:.0f}%\n({p95_06[i]:.0f}%)",
-                ha="center", va="bottom", fontsize=7.4, color=C_TEXT, linespacing=1.15)
-        ax.text(xm[i] + wm / 2, v4b[i] + 5, f"+{v4b[i]:.0f}%\n({p95_4b[i]:.0f}%)",
-                ha="center", va="bottom", fontsize=7.4, color=C_TEXT, linespacing=1.15)
-
-    ax.set_xticks(xm)
-    ax.set_xticklabels([lbl for _, lbl in scopes])
-    ax.set_ylabel("Throughput gain over stock (%)")
-    ax.set_ylim(0, 290)
-    ax.set_title("Apple M5 Metal N=32 (0001-0002)", pad=16)
-    ax.legend(loc="upper right", handlelength=1.1, bbox_to_anchor=(1.0, 1.02))
-    ax.text(0.5, -0.17, "Parentheses show N=32 P95 change", transform=ax.transAxes,
-            ha="center", va="top", fontsize=7.8, color=C_MUTED)
-
-    # --- Right panel: RTX 5080 N=1 P95 CUDA Graph cache vs optional padding ---
-    ax = axes[2]
-    clean_axes(ax, "y")
-    groups = ["0.6B\nrepeated", "0.6B\nsent once", "4B\nrepeated"]
-    xg = np.arange(len(groups))
-    wg = 0.25
-    b_all = [pad_06_nopad["a_p95"], cold_06_p6["a_p95"], pad_4b_nopad["a_p95"]]
-    b_p6 = [pad_06_nopad["b_p95"], cold_06_p6["b_p95"], pad_4b_nopad["b_p95"]]
-    b_p7 = [pad_06_pad["b_p95"], cold_06_p7["b_p95"], pad_4b_pad["b_p95"]]
-
-    ax.bar(xg - wg, b_all, width=wg * 0.88, color=C_STOCK, edgecolor="white", linewidth=0.5, label="0001-0004", zorder=3)
-    ax.bar(xg, b_p6, width=wg * 0.88, color=C_GRAPH, edgecolor="white", linewidth=0.5, label="0001-0006", zorder=3)
-    ax.bar(xg + wg, b_p7, width=wg * 0.88, color=C_PAD, edgecolor="white", linewidth=0.5, label="0001-0007", zorder=3)
-    for i in range(len(groups)):
-        ax.text(xg[i] - wg, b_all[i] + 0.7, f"{b_all[i]:.1f}", ha="center", va="bottom", fontsize=7.6, color=C_TEXT)
-        ax.text(xg[i], b_p6[i] + 0.7, f"{b_p6[i]:.1f}", ha="center", va="bottom", fontsize=7.6, color=C_TEXT)
-        ax.text(xg[i] + wg, b_p7[i] + 0.7, f"{b_p7[i]:.1f}", ha="center", va="bottom", fontsize=7.6, color=C_TEXT)
-
-    ax.set_xticks(xg)
-    ax.set_xticklabels(groups)
-    ax.set_ylabel("N=1 P95 latency (ms)")
-    ax.set_ylim(0, 41)
-    ax.set_title("RTX 5080 N=1 CUDA Graph P95", pad=16)
-    ax.legend(loc="upper left", ncol=2, columnspacing=0.8, handlelength=1.1, bbox_to_anchor=(0.0, 1.02))
-    ax.text(0.5, -0.17, "Each group compares builds in the same sessions", transform=ax.transAxes,
-            ha="center", va="top", fontsize=7.8, color=C_MUTED)
+    ax = fig.add_subplot(lower[1])
+    clean_axes(ax, "x")
+    groups = ["0.6B\nrepeat", "0.6B\nonce", "4B\nrepeat"]
+    centers = np.arange(len(groups))
+    cache = [pad_06_nopad, cold_06_p6, pad_4b_nopad]
+    padding = [pad_06_pad, cold_06_p7, pad_4b_pad]
+    for offset, rows, metric, label, color in [
+        (-0.26, cache, "a_p95", "Base", C_STOCK),
+        (0.00, cache, "b_p95", "Cache", C_GRAPH),
+        (0.26, padding, "b_p95", "Padded", C_PAD),
+    ]:
+        bars = ax.barh(centers + offset, [row[metric] for row in rows],
+                       height=0.22, color=color, label=label)
+        ax.bar_label(bars, fmt="%.1f", padding=3)
+    ax.set_yticks(centers, groups)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 40)
+    ax.set_xticks([0, 10, 20, 30, 40])
+    ax.set_xlabel("P95 latency (ms)")
+    panel_heading(ax, "RTX 5080 CUDA · N=1", 3)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUT_DIR / "cross-platform-rerank.png")
@@ -197,91 +173,61 @@ def fig2_kernels_and_padding() -> None:
     ncu = load_json("profile/fa_ncu_main.json")
     mixed = load_json("graph-mixed-load/summary-0006-nocap.json")
 
-    fig, axes = plt.subplots(1, 2, figsize=(12.8, 4.55), gridspec_kw={"width_ratios": [1.14, 1.02]})
-    fig.subplots_adjust(left=0.06, right=0.98, top=0.84, bottom=0.19, wspace=0.25)
-
-    # --- Left panel: Nsight Compute FA main kernel time relative to stock ---
+    fig, axes = plt.subplots(2, 1, figsize=(FIG_WIDTH, 6.8))
+    fig.subplots_adjust(left=0.125, right=0.98, top=0.90, bottom=0.10, hspace=0.85)
     ax = axes[0]
-    clean_axes(ax, "y")
-    shapes = [
-        ("multiseq_prefix", "9 seqs with prefix\n(kv=2304)"),
-        ("short_causal", "1 causal seq\n(kv=2048)"),
-        ("long_causal", "1 causal seq\n(kv=8192)"),
-    ]
-    x = np.arange(len(shapes)) * 1.18
-    w = 0.30
-    rel_stock = [100.0 for _ in shapes]
-    rel_0003 = [ncu[s]["0003"]["median_us"] / ncu[s]["stock"]["median_us"] * 100 for s, _ in shapes]
-    rel_all = [ncu[s]["all"]["median_us"] / ncu[s]["stock"]["median_us"] * 100 for s, _ in shapes]
+    clean_axes(ax)
+    shapes = ["multiseq_prefix", "short_causal", "long_causal"]
+    centers = np.arange(len(shapes))
+    ax.axhline(100, color=C_STOCK, linewidth=0.9, linestyle="--")
+    for offset, key, label, color in [
+        (-0.29, "stock", "Stock", C_STOCK),
+        (0.0, "0003", "0003 skip masked", C_SRV),
+        (0.29, "all", "0003 + 0004 whole tiles", C_PATCH),
+    ]:
+        rows = [ncu[shape][key] for shape in shapes]
+        relative = [100 * row["median_us"] / ncu[shape]["stock"]["median_us"]
+                    for row, shape in zip(rows, shapes)]
+        bars = ax.bar(centers + offset, relative, width=0.25, color=color, label=label)
+        labels = [f"{row['median_us']:.0f}\n{row['sm_balance_pct']:.0f}%" for row in rows]
+        ax.bar_label(bars, labels=labels, padding=3, linespacing=1.05)
+    ax.set_xticks(centers, ["9 seqs with prefix\nKV 2304", "1 causal seq\nKV 2048", "1 causal seq\nKV 8192"])
+    ax.set_ylim(0, 132)
+    ax.set_yticks([0, 25, 50, 75, 100, 125])
+    ax.set_ylabel("Kernel time (% of stock)")
+    panel_heading(ax, "RTX 5080 · Flash attention main kernel", 3)
+    ax.text(0.5, -0.26, "Bar labels show median time (μs) and SM balance (%).",
+            transform=ax.transAxes, ha="center", va="top", color=C_MUTED)
 
-    ax.axhline(100, color="#94A3B8", linewidth=0.9, linestyle="--", zorder=1)
-    ax.bar(x - w, rel_stock, width=w * 0.86, color=C_STOCK, edgecolor="white", linewidth=0.5, label="Stock", zorder=3)
-    ax.bar(x, rel_0003, width=w * 0.86, color=C_SRV, edgecolor="white", linewidth=0.5, label="0003 skip masked", zorder=3)
-    ax.bar(x + w, rel_all, width=w * 0.86, color=C_PATCH, edgecolor="white", linewidth=0.5, label="0003 and 0004 (whole tiles)", zorder=3)
-
-    for i, (s, _) in enumerate(shapes):
-        st = ncu[s]["stock"]
-        p3 = ncu[s]["0003"]
-        pa = ncu[s]["all"]
-        ax.text(x[i] - w, 102.5, f"{st['median_us']:.0f} \u03bcs\nSM {st['sm_balance_pct']:.0f}%", ha="center", va="bottom",
-                fontsize=7.0, color=C_MUTED, linespacing=1.18)
-        ax.text(x[i], rel_0003[i] + 2.5, f"{p3['median_us']:.0f} \u03bcs\nSM {p3['sm_balance_pct']:.0f}%", ha="center", va="bottom",
-                fontsize=7.0, color=C_TEXT, linespacing=1.18)
-        ax.text(x[i] + w, rel_all[i] + 2.5, f"{pa['median_us']:.0f} \u03bcs\nSM {pa['sm_balance_pct']:.0f}%", ha="center", va="bottom",
-                fontsize=7.0, color=C_TEXT, fontweight="bold", linespacing=1.18)
-
-    ax.set_xticks(x)
-    ax.set_xticklabels([lbl for _, lbl in shapes])
-    ax.set_xlim(-0.55, x[-1] + 0.55)
-    ax.set_ylabel("FA main kernel time (% of stock)")
-    ax.set_ylim(0, 146)
-    ax.set_yticks([0, 20, 40, 60, 80, 100, 120])
-    ax.set_title("RTX 5080 Nsight Compute FA attribution", pad=16)
-    ax.legend(loc="upper left", ncol=3, columnspacing=0.9, handlelength=1.0, bbox_to_anchor=(-0.01, 1.02))
-    ax.text(0.5, -0.18, "Labels show median kernel time and SM balance", transform=ax.transAxes,
-            ha="center", va="top", fontsize=7.8, color=C_MUTED)
-
-    # --- Right panel: Concurrent mixed load P95 (0001-0004 vs 0001-0006 vs 0001-0007) ---
     ax = axes[1]
-    clean_axes(ax, "y")
-    pts = [
-        ("30", "8", "30 N=8 req/s\nN=8 P95"),
-        ("30", "32", "30 N=8 req/s\nN=32 P95"),
-        ("40", "8", "40 N=8 req/s\nN=8 P95"),
-        ("40", "32", "40 N=8 req/s\nN=32 P95"),
-    ]
-    xm = np.arange(len(pts))
-    wm = 0.25
-    vA = [mixed[r]["pooled"]["A"][n]["p95_ms"] for r, n, _ in pts]
-    vB = [mixed[r]["pooled"]["B"][n]["p95_ms"] for r, n, _ in pts]
-    vC = [mixed[r]["pooled"]["C"][n]["p95_ms"] for r, n, _ in pts]
-
-    ax.bar(xm - wm, vA, width=wm * 0.88, color=C_STOCK, edgecolor="white", linewidth=0.5, label="0001-0004", zorder=3)
-    ax.bar(xm, vB, width=wm * 0.88, color=C_GRAPH, edgecolor="white", linewidth=0.5, label="0001-0006 (cache only)", zorder=3)
-    ax.bar(xm + wm, vC, width=wm * 0.88, color=C_PAD, edgecolor="white", linewidth=0.5, label="0001-0007 (with padding)", zorder=3)
-
-    for i in range(len(pts)):
-        ax.text(xm[i] - wm, vA[i] + 18, f"{vA[i]:.0f}", ha="center", va="bottom", fontsize=7.5, color=C_MUTED)
-        ax.text(xm[i], vB[i] + 18, f"{vB[i]:.0f}", ha="center", va="bottom", fontsize=7.5, color=C_TEXT, fontweight="bold")
-        delta = (vC[i] - vB[i]) / vB[i] * 100
-        ax.text(xm[i] + wm, vC[i] + 18, f"{vC[i]:.0f}\n({delta:+.0f}%)", ha="center", va="bottom",
-                fontsize=7.3, color=C_FAIL if delta > 10 else C_TEXT, linespacing=1.15)
-
-    ax.set_xticks(xm)
-    ax.set_xticklabels([lbl for _, _, lbl in pts])
+    clean_axes(ax)
+    points = [("30", "8"), ("30", "32"), ("40", "8"), ("40", "32")]
+    centers = np.arange(len(points))
+    for offset, key, label, color in [
+        (-0.29, "A", "0001–0004", C_STOCK),
+        (0.0, "B", "0001–0006 cache", C_GRAPH),
+        (0.29, "C", "0001–0007 padded", C_PAD),
+    ]:
+        values = [mixed[rate]["pooled"][key][n]["p95_ms"] for rate, n in points]
+        bars = ax.bar(centers + offset, values, width=0.25, color=color, label=label)
+        ax.bar_label(bars, fmt="%.0f", padding=3)
+    group_labels = []
+    for rate, n in points:
+        pooled = mixed[rate]["pooled"]
+        change = pooled["C"][n]["p95_ms"] / pooled["B"][n]["p95_ms"] - 1
+        group_labels.append(f"N={n} P95\n{rate} N=8 req/s\nPadding {change:+.0%}")
+    ax.set_xticks(centers, group_labels)
     ax.set_ylabel("Pooled P95 latency (ms)")
-    ax.set_ylim(0, 1280)
-    ax.set_title("Concurrent mixed load (0.6B no cache cap)", pad=16)
-    ax.legend(loc="upper left", handlelength=1.1, bbox_to_anchor=(0.0, 1.02))
-    ax.text(0.5, -0.18, "N=32 arrivals stay at 2/s. Percentages compare padding to cache only.", transform=ax.transAxes,
-            ha="center", va="top", fontsize=7.8, color=C_MUTED)
+    ax.set_ylim(0, 1350)
+    ax.set_yticks([0, 300, 600, 900, 1200])
+    panel_heading(ax, "Concurrent mixed load · 0.6B without a cache cap", 3)
 
     fig.savefig(OUT_DIR / "kernels-and-padding.png")
     plt.close(fig)
 
 
 def fig3_edge_quant_thermal() -> None:
-    """Left: 0.6B cross-platform quantization Kendall tau_b & decisive flips; Right: M5 300s fanless thermal curve."""
+    """0.6B cross-platform quantization accuracy and the M5 sustained thermal run."""
     q_cuda = {
         "Q8_0 / F16 KV": load_json("quant/matrix/acc-patched-c1-c2.json")["results"]["N32/all"],
         "Q8_0 / q8_0 KV": load_json("quant/matrix/acc-patched-c1-c5.json")["results"]["N32/all"],
@@ -308,117 +254,87 @@ def fig3_edge_quant_thermal() -> None:
     th_stock = load_json("apple-silicon/thermal/stock-06/power.json")
     th_patch = load_json("apple-silicon/thermal/patch-06/power.json")
 
-    fig = plt.figure(figsize=(13.2, 4.85))
-    outer = gridspec.GridSpec(1, 2, width_ratios=[1.18, 1.12], wspace=0.24, left=0.14, right=0.98, top=0.88, bottom=0.13)
-
-    # --- Left panel: Cross-platform quantization accuracy ---
-    ax = fig.add_subplot(outer[0])
+    fig = plt.figure(figsize=(FIG_WIDTH, 8.25))
+    top = fig.add_gridspec(1, 1, left=0.25, right=0.975, top=0.925, bottom=0.54)
+    ax = fig.add_subplot(top[0])
     clean_axes(ax, "x")
-    labels = list(q_cuda)
-    y = np.arange(len(labels))[::-1]
-    h = 0.35
 
-    for idx, lbl in enumerate(labels):
-        metal = q_m5[lbl]
-        cuda_y = y[idx] if metal is None else y[idx] + h / 2
-        bars = [(q_cuda[lbl], cuda_y, C_PATCH)]
-        if metal is not None:
-            bars.append((metal, y[idx] - h / 2, C_GRAPH))
-        for result, row, color in bars:
+    # Give the CPU result its own row so its value cannot obscure the Metal label.
+    centers = []
+    row = 0
+    for idx, (config, cuda) in enumerate(q_cuda.items()):
+        group = [(cuda, C_PATCH, "RTX 5080 CUDA")]
+        if q_m5[config] is not None:
+            group.append((q_m5[config], C_GRAPH, "M5 Metal"))
+        if idx == 0:
+            group.append((m5_cpu, C_CPU, "M5 CPU"))
+        centers.append(row + (len(group) - 1) / 2)
+        for result, color, backend in group:
             tau = result["kendall_tau_b"]
+            bars = ax.barh(row, tau, height=0.87, color=color, label=backend if idx == 0 else None)
             flips = result["decisive_flips"]
-            ax.barh(row, tau, height=h * 0.88, color=color, zorder=3)
             value = f"{tau:.3f}"
             if flips:
                 value += f" ({flips} flip{'s' if flips > 1 else ''})"
-            ax.text(tau + 0.015, row, value, va="center", fontsize=7.4,
-                    color=C_FAIL if flips else C_TEXT)
+            ax.bar_label(bars, labels=[value], padding=3, color=C_FAIL if flips else C_TEXT)
+            if backend == "M5 Metal" and config in ("Q8_0 / F16 KV", "Q8_0 / q8_0 KV"):
+                footprint = (f"{fp_q8:.1f} GiB" if config == "Q8_0 / F16 KV"
+                             else f"{fp_q8kv:.1f} GiB ({fp_drop:.0f}%)")
+                ax.text(0.022, row, f"M5 footprint  {footprint}", va="center", color="white")
+            row += 1
+        row += 0.6
 
-    ax.text(0.03, y[0] - h / 2, f"M5 footprint {fp_q8:.1f} GiB", va="center", ha="left",
-            fontsize=7.3, color="white", fontweight="bold", zorder=4)
-    ax.text(0.03, y[1] - h / 2, f"M5 footprint {fp_q8kv:.1f} GiB ({fp_drop:.0f}%)", va="center", ha="left",
-            fontsize=7.3, color="white", fontweight="bold", zorder=4)
+    ax.set_yticks(centers, [label.replace(" (", "\n(") for label in q_cuda])
+    ax.set_ylim(row - 1.05, -0.65)
+    ax.set_xlim(0, 1.12)
+    ax.set_xticks(np.arange(0, 1.1, 0.2))
+    ax.set_xlabel(r"Rank correlation against F16 (Kendall $\tau_b$)")
+    panel_heading(ax, "Quantization accuracy · 0.6B at N=32", 3)
 
-    # M5 CPU diamond marker on Q8_0 / F16 KV row
-    ax.scatter([m5_cpu["kendall_tau_b"]], [y[0] - h / 2], marker="D", s=34, color=C_CPU, edgecolor="white",
-               linewidth=0.7, zorder=5)
+    bottom = fig.add_gridspec(2, 1, left=0.125, right=0.97, top=0.392, bottom=0.105, hspace=0.16)
+    power_ax = fig.add_subplot(bottom[0])
+    throughput_ax = fig.add_subplot(bottom[1], sharex=power_ax)
+    settled_start = 240
+    for sub in (power_ax, throughput_ax):
+        clean_axes(sub)
+        sub.axvspan(settled_start, th_patch["load_seconds"], color="#EBEFF3", zorder=0)
 
-    ax.set_yticks(y)
-    ax.set_yticklabels(labels)
-    ax.set_xlim(0, 1.26)
-    ax.set_xticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-    ax.set_xlabel(r"N=32 rank correlation vs F16 reference (Kendall $\tau_b$)")
-    ax.set_title("0.6B quantization accuracy (CUDA and M5)", pad=12)
+    for data, label, color, style, marker, align, summary_x in [
+        (th_stock, "Stock", C_STOCK, "--", "o", "right", 0.07),
+        (th_patch, "Patched", C_PATCH, "-", "s", "left", 0.53),
+    ]:
+        bins = data["timeline"]
+        midpoints = [(b["start_s"] + b["end_s"]) / 2 for b in bins]
+        rates = [32 * b["requests"] / (b["end_s"] - b["start_s"]) for b in bins]
+        power_ax.plot(midpoints, [b["w"] for b in bins], color=color, linestyle=style,
+                      marker=marker, markersize=2.8, label=label)
+        throughput_ax.plot(midpoints, rates, color=color, linestyle=style, marker=marker, markersize=2.8)
 
-    handles = [
-        mpatches.Patch(color=C_PATCH, label="RTX 5080 CUDA"),
-        mpatches.Patch(color=C_GRAPH, label="M5 Metal"),
-        plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_CPU, markersize=6, label="M5 CPU"),
-    ]
-    ax.legend(handles=handles, loc="lower right", ncol=2, columnspacing=0.8, handlelength=1.0,
-              fontsize=7.4, facecolor="white", frameon=True, edgecolor=C_GRID)
+        heavy = next(b for b in bins if b["pressure"].get("Heavy"))
+        start, end = heavy["start_s"], heavy["end_s"]
+        for sub in (power_ax, throughput_ax):
+            sub.axvspan(start, end, color=color, alpha=0.1, linewidth=0)
+        power_ax.text((start + end) / 2, 20.6, f"{label} Heavy\n{start:.0f}–{end:.0f} s",
+                      ha=align, va="top", color=color)
 
-    # --- Right panel: Stacked M5 300s thermal curves (Power top, Throughput bottom) ---
-    right = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[1], hspace=0.14)
-    ax_p = fig.add_subplot(right[0])
-    ax_t = fig.add_subplot(right[1], sharex=ax_p)
-    clean_axes(ax_p, "y")
-    clean_axes(ax_t, "y")
-
-    def extract_series(data: dict):
-        xs, ws, dps = [], [], []
-        for b in data["timeline"]:
-            mid = 0.5 * (b["start_s"] + b["end_s"])
-            dur = b["end_s"] - b["start_s"]
-            xs.append(mid)
-            ws.append(b["w"])
-            dps.append(b["requests"] * 32.0 / dur)
-        return np.array(xs), np.array(ws), np.array(dps)
-
-    xs_s, ws_s, dps_s = extract_series(th_stock)
-    xs_p, ws_p, dps_p = extract_series(th_patch)
-
-    for data, label, color, align in [(th_stock, "Stock", C_STOCK, "right"), (th_patch, "Patched", C_PATCH, "left")]:
-        first_heavy = next(b for b in data["timeline"] if b["pressure"].get("Heavy"))
-        start, end = first_heavy["start_s"], first_heavy["end_s"]
-        for sub in (ax_p, ax_t):
-            sub.axvspan(start, end, color=color, alpha=0.12, linewidth=0)
-        ax_p.text((start + end) / 2, 18.8, f"{label} Heavy\n{start:.0f}–{end:.0f} s",
-                  fontsize=7.2, color=color, ha=align, va="top")
-
-    for sub in (ax_p, ax_t):
-        sub.axvspan(240, 301, color="#F1F5F9", zorder=0)
-
-    ax_p.plot(xs_s, ws_s, color=C_STOCK, linewidth=1.9, linestyle="--", marker="o", markersize=2.8, label="Stock (0.6B Q8_0)")
-    ax_p.plot(xs_p, ws_p, color=C_PATCH, linewidth=2.1, linestyle="-", marker="s", markersize=2.8, label="Patched (0001-0002)")
-    ax_p.text(270, 18.5, "Settled\nminute", fontsize=7.3, color=C_MUTED, ha="center", va="top")
-    ax_p.set_ylabel("SoC power (W)")
-    ax_p.set_ylim(7.5, 19.6)
-    ax_p.set_title("Apple M5 300 s sustained fanless run (0.6B Q8_0)", pad=12)
-    ax_p.legend(loc="lower left", handlelength=1.8, fontsize=7.9)
-    plt.setp(ax_p.get_xticklabels(), visible=False)
-
-    ax_t.plot(xs_s, dps_s, color=C_STOCK, linewidth=1.9, linestyle="--", marker="o", markersize=2.8)
-    ax_t.plot(xs_p, dps_p, color=C_PATCH, linewidth=2.1, linestyle="-", marker="s", markersize=2.8)
-
-    s_dur = th_stock["timeline"][-1]["end_s"] - 240.0
-    p_dur = th_patch["timeline"][-1]["end_s"] - 240.0
-    s_mean = sum(b["requests"] * 32 for b in th_stock["timeline"] if b["start_s"] >= 240) / s_dur
-    p_mean = sum(b["requests"] * 32 for b in th_patch["timeline"] if b["start_s"] >= 240) / p_dur
-    s_w = sum(b["w"] * (b["end_s"] - b["start_s"]) for b in th_stock["timeline"] if b["start_s"] >= 240) / s_dur
-    p_w = sum(b["w"] * (b["end_s"] - b["start_s"]) for b in th_patch["timeline"] if b["start_s"] >= 240) / p_dur
-    s_mj = 1000.0 * s_w / s_mean
-    p_mj = 1000.0 * p_w / p_mean
-
-    ax_t.text(270, 50.5, f"{p_mean:.1f} doc/s\n{p_mj:.0f} mJ/doc", fontsize=7.3, color=C_PATCH,
-              fontweight="bold", ha="center", va="bottom", linespacing=1.15)
-    ax_t.text(270, 8.2, f"{s_mean:.1f} doc/s\n{s_mj:.0f} mJ/doc", fontsize=7.3, color=C_MUTED,
-              ha="center", va="bottom", linespacing=1.15)
-    ax_t.set_ylabel("Throughput (doc/s)")
-    ax_t.set_xlabel("Elapsed load time (s)")
-    ax_t.set_xlim(0, 305)
-    ax_t.set_ylim(6, 63)
-
+        settled = [b for b in bins if b["start_s"] >= settled_start]
+        docs = sum(b["requests"] * 32 for b in settled)
+        duration = settled[-1]["end_s"] - settled_start
+        joules = sum(b["w"] * (b["end_s"] - b["start_s"]) for b in settled)
+        fig.text(summary_x, 0.028, f"{label}   {docs / duration:.1f} doc/s · {1000 * joules / docs:.0f} mJ/doc",
+                 color=color, weight="bold")
+    power_ax.set_ylabel("SoC power (W)")
+    power_ax.set_ylim(7, 21.5)
+    power_ax.set_yticks([8, 12, 16, 20])
+    power_ax.tick_params(axis="x", labelbottom=False)
+    power_ax.text(270, 20.6, "Final minute", ha="center", va="top", color=C_MUTED)
+    panel_heading(power_ax, "Apple M5 · 300 s fanless run · 0.6B Q8_0", 2)
+    throughput_ax.set_ylabel("Docs/s")
+    throughput_ax.set_xticks(range(0, 301, 50))
+    throughput_ax.set_xlim(0, 301)
+    throughput_ax.set_ylim(12, 62)
+    throughput_ax.set_yticks([20, 30, 40, 50, 60])
+    throughput_ax.set_xlabel("Elapsed load time (s)")
     fig.savefig(OUT_DIR / "edge-quant-thermal.png")
     plt.close(fig)
 

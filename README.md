@@ -43,10 +43,10 @@ default automatic prefix caching (APC) on the same prompt text.
 
 ![RTX 5080 N=32 P95 latency, Apple M5 Metal N=32 throughput gain, and RTX 5080 N=1 CUDA Graph P95](docs/figures/cross-platform-rerank.png)
 
-*Generated from recorded JSON summaries by [`scripts/make_figures.py`](scripts/make_figures.py). Left: RTX 5080 N=32
-P95 latency and throughput gain over stock (`0001` to `0004` vs vLLM `bf16`). Middle: Apple M5 Metal N=32 throughput
-gain and P95 change (`0001` and `0002`, Q8_0). Right: RTX 5080 N=1 P95 latency for the graph cache (`0001` to `0006`)
-and optional padding (`0001` to `0007`).*
+*The top panel shows RTX 5080 P95 latency at N=32. Parentheses give the throughput gain over stock. At lower left,
+throughput gains on M5 Metal are paired with the P95 change in parentheses (Q8_0, patches `0001` and `0002`).
+At lower right, Base uses `0001` to `0004`, Cache adds `0005` and `0006`, and Padded adds `0007`.*
+[Figure script](scripts/make_figures.py)
 
 **RTX 5080 (WSL2, CUDA, patches `0001` to `0004`, N=32):**
 
@@ -91,9 +91,9 @@ and optional padding (`0001` to `0007`).*
 
 ![RTX 5080 Nsight Compute FA attribution and concurrent mixed-load P95 with and without 0007 padding](docs/figures/kernels-and-padding.png)
 
-*The left panel shows median FA main-kernel time and SM balance on RTX 5080. The right panel shows pooled P95
+*The upper panel shows median FA main-kernel time and SM balance on RTX 5080. The lower panel shows pooled P95
 with an uncapped graph cache, at 30 or 40 eight-document requests/s plus two 32-document requests/s.
-Parentheses give the P95 change from adding padding.*
+The percentage under each group gives the P95 change from adding padding.*
 [Kernel measurements](results/profile/fa_ncu_main.json) · [Mixed-load measurements](results/graph-mixed-load/summary-0006-nocap.json)
 
 - **FA kernels and prefill**: on Qwen3-0.6B attention shapes (`test-backend-ops`, 2,048 queries), `0003` and `0004` cut
@@ -112,9 +112,10 @@ Parentheses give the P95 change from adding padding.*
 
 ![Cross-platform 0.6B quantization accuracy and Apple M5 300 s sustained fanless thermal power and throughput](docs/figures/edge-quant-thermal.png)
 
-*The left panel shows rank correlation against CUDA F16 over 20 held-out queries at N=32. Flip counts mark changes in
-top-1 with a reference margin of at least 0.5 logit. The right panel shows M5 SoC power and throughput in 10 s bins.
-The bands near 60 and 100 s mark the first bin with Heavy thermal pressure for each build.*
+*The upper panel shows rank correlation against CUDA F16 over 20 held-out queries at N=32. Flip counts mark changes in
+top-1 with a reference margin of at least 0.5 logit. The lower plots show M5 SoC power and throughput in 10 s bins.
+The bands near 60 and 100 s mark the first bin with Heavy thermal pressure for each build. The bottom labels give throughput
+and energy per document in the final minute.*
 
 - **Quantization and memory**: `Q8_0` weights preserved the F16 top-1 result for all 20 queries at N=32 on CUDA,
   Metal and CPU. At N=8, CUDA and CPU each changed one near-tie. A `q8_0` KV cache keeps top-1
