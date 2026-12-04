@@ -1,0 +1,44 @@
+{
+  "multiseq_prefix": {
+    "stock": {
+      "median_us": 339.264,
+      "sm_balance_pct": 65.40723518435571
+    },
+    "0003": {
+      "median_us": 172.544,
+      "sm_balance_pct": 79.68522793271312
+    },
+    "all": {
+      "median_us": 151.904,
+      "sm_balance_pct": 89.10593536405291
+    }
+  },
+  "short_causal": {
+    "stock": {
+      "median_us": 308.384,
+      "sm_balance_pct": 62.1374084998429
+    },
+    "0003": {
+      "median_us": 312.32,
+      "sm_balance_pct": 62.152364708354774
+    },
+    "all": {
+      "median_us": 238.816,
+      "sm_balance_pct": 78.79564176658329
+    }
+  },
+  "long_causal": {
+    "stock": {
+      "median_us": 1091.152,
+      "sm_balance_pct": 89.12020550358935
+    },
+    "0003": {
+      "median_us": 1102.176,
+      "sm_balance_pct": 88.59788036539007
+    },
+    "all": {
+      "median_us": 1095.6,
+      "sm_balance_pct": 88.79682579080136
+    }
+  }
+}

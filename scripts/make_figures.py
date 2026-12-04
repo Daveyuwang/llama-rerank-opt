@@ -12,7 +12,6 @@ Usage:
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import matplotlib
@@ -124,7 +123,7 @@ def fig1_cross_platform() -> None:
         ax.text(x0[1] + dx, val + 15, top_txt, ha="center", va="bottom", fontsize=7.5, color=C_TEXT, linespacing=1.15)
 
     ax.set_xticks(x0)
-    ax.set_xticklabels(["Qwen3-0.6B", "Qwen3-4B"])
+    ax.set_xticklabels(["Qwen3-Reranker-0.6B", "Qwen3-Reranker-4B"])
     ax.set_xlim(-0.58, 1.82)
     ax.set_ylabel("N=32 P95 latency (ms)")
     ax.set_ylim(0, 865)
@@ -164,7 +163,7 @@ def fig1_cross_platform() -> None:
     # --- Right panel: RTX 5080 N=1 P95 CUDA Graph cache vs optional padding ---
     ax = axes[2]
     clean_axes(ax, "y")
-    groups = ["0.6B\nrepeated", "0.6B\ncold once", "4B\nrepeated"]
+    groups = ["0.6B\nrepeated", "0.6B\nsent once", "4B\nrepeated"]
     xg = np.arange(len(groups))
     wg = 0.25
     b_all = [pad_06_nopad["a_p95"], cold_06_p6["a_p95"], pad_4b_nopad["a_p95"]]
@@ -185,7 +184,7 @@ def fig1_cross_platform() -> None:
     ax.set_ylim(0, 41)
     ax.set_title("RTX 5080 N=1 CUDA Graph P95", pad=16)
     ax.legend(loc="upper left", ncol=2, columnspacing=0.8, handlelength=1.1, bbox_to_anchor=(0.0, 1.02))
-    ax.text(0.5, -0.17, "Cache alone halves 0.6B P95; 0007 helps 0.6B only", transform=ax.transAxes,
+    ax.text(0.5, -0.17, "Each group compares builds in the same sessions", transform=ax.transAxes,
             ha="center", va="top", fontsize=7.8, color=C_MUTED)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -193,34 +192,9 @@ def fig1_cross_platform() -> None:
     plt.close(fig)
 
 
-def parse_ncu_main() -> dict[tuple[str, str], dict[str, float]]:
-    """Parse main-kernel median us and SM balance from results/profile/fa_ncu_summary.txt."""
-    text = (RESULTS / "profile" / "fa_ncu_summary.txt").read_text(encoding="utf-8")
-    out: dict[tuple[str, str], dict[str, float]] = {}
-    row_re = re.compile(
-        r"^(multiseq_prefix|short_causal|long_causal)\s+(stock|0003|all)\s+main\s+\d+\s*\|\s*"
-        r"(\d+)\s+\d+\s+([\d.]+)\s*\|\s*[\d.]+\s+[\d.]+\s+([\d.]+)\s+[\d.]+\s+[\d.]+\s+[\d.]+\s*\|\s*"
-        r"([\d.]+)\s+[\d.]+\s+[\d.]+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)"
-    )
-    for line in text.splitlines():
-        m = row_re.match(line.strip())
-        if m:
-            shape, build = m.group(1), m.group(2)
-            out[(shape, build)] = {
-                "grid": float(m.group(3)),
-                "us": float(m.group(4)),
-                "l2_mb": float(m.group(5)),
-                "sm_pct": float(m.group(6)),
-                "sm_bal": float(m.group(7)),
-                "inst_m": float(m.group(8)),
-            }
-    assert len(out) == 9, f"Expected 9 main-kernel rows in fa_ncu_summary.txt, got {len(out)}"
-    return out
-
-
 def fig2_kernels_and_padding() -> None:
     """Two panels: Nsight Compute FA kernel time & SM balance; concurrent mixed-load P95 padding tradeoff."""
-    ncu = parse_ncu_main()
+    ncu = load_json("profile/fa_ncu_main.json")
     mixed = load_json("graph-mixed-load/summary-0006-nocap.json")
 
     fig, axes = plt.subplots(1, 2, figsize=(12.8, 4.55), gridspec_kw={"width_ratios": [1.14, 1.02]})
@@ -230,15 +204,15 @@ def fig2_kernels_and_padding() -> None:
     ax = axes[0]
     clean_axes(ax, "y")
     shapes = [
-        ("multiseq_prefix", "9 seqs with prefix\n(kv=2048)"),
+        ("multiseq_prefix", "9 seqs with prefix\n(kv=2304)"),
         ("short_causal", "1 causal seq\n(kv=2048)"),
         ("long_causal", "1 causal seq\n(kv=8192)"),
     ]
     x = np.arange(len(shapes)) * 1.18
     w = 0.30
     rel_stock = [100.0 for _ in shapes]
-    rel_0003 = [ncu[(s, "0003")]["us"] / ncu[(s, "stock")]["us"] * 100 for s, _ in shapes]
-    rel_all = [ncu[(s, "all")]["us"] / ncu[(s, "stock")]["us"] * 100 for s, _ in shapes]
+    rel_0003 = [ncu[s]["0003"]["median_us"] / ncu[s]["stock"]["median_us"] * 100 for s, _ in shapes]
+    rel_all = [ncu[s]["all"]["median_us"] / ncu[s]["stock"]["median_us"] * 100 for s, _ in shapes]
 
     ax.axhline(100, color="#94A3B8", linewidth=0.9, linestyle="--", zorder=1)
     ax.bar(x - w, rel_stock, width=w * 0.86, color=C_STOCK, edgecolor="white", linewidth=0.5, label="Stock", zorder=3)
@@ -246,14 +220,14 @@ def fig2_kernels_and_padding() -> None:
     ax.bar(x + w, rel_all, width=w * 0.86, color=C_PATCH, edgecolor="white", linewidth=0.5, label="0003 and 0004 (whole tiles)", zorder=3)
 
     for i, (s, _) in enumerate(shapes):
-        st = ncu[(s, "stock")]
-        p3 = ncu[(s, "0003")]
-        pa = ncu[(s, "all")]
-        ax.text(x[i] - w, 102.5, f"{st['us']:.0f} \u03bcs\nSM {st['sm_bal']:.0f}%", ha="center", va="bottom",
+        st = ncu[s]["stock"]
+        p3 = ncu[s]["0003"]
+        pa = ncu[s]["all"]
+        ax.text(x[i] - w, 102.5, f"{st['median_us']:.0f} \u03bcs\nSM {st['sm_balance_pct']:.0f}%", ha="center", va="bottom",
                 fontsize=7.0, color=C_MUTED, linespacing=1.18)
-        ax.text(x[i], rel_0003[i] + 2.5, f"{p3['us']:.0f} \u03bcs\nSM {p3['sm_bal']:.0f}%", ha="center", va="bottom",
+        ax.text(x[i], rel_0003[i] + 2.5, f"{p3['median_us']:.0f} \u03bcs\nSM {p3['sm_balance_pct']:.0f}%", ha="center", va="bottom",
                 fontsize=7.0, color=C_TEXT, linespacing=1.18)
-        ax.text(x[i] + w, rel_all[i] + 2.5, f"{pa['us']:.0f} \u03bcs\nSM {pa['sm_bal']:.0f}%", ha="center", va="bottom",
+        ax.text(x[i] + w, rel_all[i] + 2.5, f"{pa['median_us']:.0f} \u03bcs\nSM {pa['sm_balance_pct']:.0f}%", ha="center", va="bottom",
                 fontsize=7.0, color=C_TEXT, fontweight="bold", linespacing=1.18)
 
     ax.set_xticks(x)
@@ -271,10 +245,10 @@ def fig2_kernels_and_padding() -> None:
     ax = axes[1]
     clean_axes(ax, "y")
     pts = [
-        ("30", "8", "30/s\nN=8"),
-        ("30", "32", "30/s\nN=32"),
-        ("40", "8", "40/s\nN=8"),
-        ("40", "32", "40/s\nN=32"),
+        ("30", "8", "30 N=8 req/s\nN=8 P95"),
+        ("30", "32", "30 N=8 req/s\nN=32 P95"),
+        ("40", "8", "40 N=8 req/s\nN=8 P95"),
+        ("40", "32", "40 N=8 req/s\nN=32 P95"),
     ]
     xm = np.arange(len(pts))
     wm = 0.25
@@ -290,7 +264,7 @@ def fig2_kernels_and_padding() -> None:
         ax.text(xm[i] - wm, vA[i] + 18, f"{vA[i]:.0f}", ha="center", va="bottom", fontsize=7.5, color=C_MUTED)
         ax.text(xm[i], vB[i] + 18, f"{vB[i]:.0f}", ha="center", va="bottom", fontsize=7.5, color=C_TEXT, fontweight="bold")
         delta = (vC[i] - vB[i]) / vB[i] * 100
-        ax.text(xm[i] + wm, vC[i] + 18, f"{vC[i]:.0f}\n(+{delta:.0f}%)", ha="center", va="bottom",
+        ax.text(xm[i] + wm, vC[i] + 18, f"{vC[i]:.0f}\n({delta:+.0f}%)", ha="center", va="bottom",
                 fontsize=7.3, color=C_FAIL if delta > 10 else C_TEXT, linespacing=1.15)
 
     ax.set_xticks(xm)
@@ -299,7 +273,7 @@ def fig2_kernels_and_padding() -> None:
     ax.set_ylim(0, 1280)
     ax.set_title("Concurrent mixed load (0.6B no cache cap)", pad=16)
     ax.legend(loc="upper left", handlelength=1.1, bbox_to_anchor=(0.0, 1.02))
-    ax.text(0.5, -0.18, "Parentheses show 0007 P95 change vs 0001-0006", transform=ax.transAxes,
+    ax.text(0.5, -0.18, "N=32 arrivals stay at 2/s. Percentages compare padding to cache only.", transform=ax.transAxes,
             ha="center", va="top", fontsize=7.8, color=C_MUTED)
 
     fig.savefig(OUT_DIR / "kernels-and-padding.png")
@@ -311,7 +285,7 @@ def fig3_edge_quant_thermal() -> None:
     q_cuda = {
         "Q8_0 / F16 KV": load_json("quant/matrix/acc-patched-c1-c2.json")["results"]["N32/all"],
         "Q8_0 / q8_0 KV": load_json("quant/matrix/acc-patched-c1-c5.json")["results"]["N32/all"],
-        "Q4_K_M (no imatrix)": load_json("edge/edge-ctl/acc-q4kmctl8.json")["results"]["N32/all"],
+        "Q4_K_M (no imatrix)": load_json("edge/edge-ctl/acc-f16-q4kmctl8.json")["results"]["N32/all"],
         "Q4_K_M (imatrix)": load_json("quant/matrix/acc-patched-c1-c3.json")["results"]["N32/all"],
         "IQ4_XS (imatrix)": load_json("quant/matrix/acc-patched-c1-c4.json")["results"]["N32/all"],
         "Q8_0 / q4_0 KV": load_json("quant/matrix/acc-patched-c1-c6.json")["results"]["N32/all"],
@@ -340,38 +314,26 @@ def fig3_edge_quant_thermal() -> None:
     # --- Left panel: Cross-platform quantization accuracy ---
     ax = fig.add_subplot(outer[0])
     clean_axes(ax, "x")
-    labels = list(q_cuda.keys())
+    labels = list(q_cuda)
     y = np.arange(len(labels))[::-1]
     h = 0.35
 
     for idx, lbl in enumerate(labels):
-        yi = y[idx]
-        rc = q_cuda[lbl]
-        rm = q_m5[lbl]
-        tau_c = rc["kendall_tau_b"]
-        dec_c = rc["decisive_flips"]
-        col_c = C_FAIL if dec_c > 0 else C_PATCH
+        metal = q_m5[lbl]
+        cuda_y = y[idx] if metal is None else y[idx] + h / 2
+        bars = [(q_cuda[lbl], cuda_y, C_PATCH)]
+        if metal is not None:
+            bars.append((metal, y[idx] - h / 2, C_GRAPH))
+        for result, row, color in bars:
+            tau = result["kendall_tau_b"]
+            flips = result["decisive_flips"]
+            ax.barh(row, tau, height=h * 0.88, color=color, zorder=3)
+            value = f"{tau:.3f}"
+            if flips:
+                value += f" ({flips} flip{'s' if flips > 1 else ''})"
+            ax.text(tau + 0.015, row, value, va="center", fontsize=7.4,
+                    color=C_FAIL if flips else C_TEXT)
 
-        if rm is not None:
-            tau_m = rm["kendall_tau_b"]
-            dec_m = rm["decisive_flips"]
-            col_m = "#E67E22" if dec_m > 0 else C_GRAPH
-            ax.barh(yi + h / 2, tau_c, height=h * 0.88, color=col_c, edgecolor="white", linewidth=0.5, zorder=3)
-            ax.barh(yi - h / 2, tau_m, height=h * 0.88, color=col_m, edgecolor="white", linewidth=0.5, zorder=3)
-            txt_c = f"{tau_c:.3f} ({dec_c} flip)" if dec_c > 0 else f"{tau_c:.3f}"
-            txt_m = f"{tau_m:.3f} ({dec_m} flip)" if dec_m > 0 else f"{tau_m:.3f}"
-            ax.text(tau_c + 0.015, yi + h / 2, txt_c, va="center", ha="left",
-                    fontsize=7.4, color=C_FAIL if dec_c > 0 else C_TEXT,
-                    fontweight="bold" if dec_c > 0 else "normal")
-            ax.text(tau_m + 0.015, yi - h / 2, txt_m, va="center", ha="left",
-                    fontsize=7.4, color=C_FAIL if dec_m > 0 else C_TEXT,
-                    fontweight="bold" if dec_m > 0 else "normal")
-        else:
-            ax.barh(yi, tau_c, height=h * 0.95, color=C_FAIL, edgecolor="white", linewidth=0.5, zorder=3)
-            ax.text(tau_c + 0.015, yi, f"{tau_c:.3f} ({dec_c} decisive flips)", va="center", ha="left",
-                    fontsize=7.5, color=C_FAIL, fontweight="bold")
-
-    # Place M5 footprint labels cleanly inside the teal Metal bars (zero overlap with other bars)
     ax.text(0.03, y[0] - h / 2, f"M5 footprint {fp_q8:.1f} GiB", va="center", ha="left",
             fontsize=7.3, color="white", fontweight="bold", zorder=4)
     ax.text(0.03, y[1] - h / 2, f"M5 footprint {fp_q8kv:.1f} GiB ({fp_drop:.0f}%)", va="center", ha="left",
@@ -389,11 +351,9 @@ def fig3_edge_quant_thermal() -> None:
     ax.set_title("0.6B quantization accuracy (CUDA and M5)", pad=12)
 
     handles = [
-        mpatches.Patch(color=C_PATCH, label="CUDA pass"),
-        mpatches.Patch(color=C_GRAPH, label="M5 Metal pass"),
-        mpatches.Patch(color=C_FAIL, label="CUDA fail"),
-        mpatches.Patch(color="#E67E22", label="M5 Metal fail"),
-        plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_CPU, markersize=6, label="M5 CPU pass"),
+        mpatches.Patch(color=C_PATCH, label="RTX 5080 CUDA"),
+        mpatches.Patch(color=C_GRAPH, label="M5 Metal"),
+        plt.Line2D([0], [0], marker="D", color="w", markerfacecolor=C_CPU, markersize=6, label="M5 CPU"),
     ]
     ax.legend(handles=handles, loc="lower right", ncol=2, columnspacing=0.8, handlelength=1.0,
               fontsize=7.4, facecolor="white", frameon=True, edgecolor=C_GRID)
@@ -407,31 +367,30 @@ def fig3_edge_quant_thermal() -> None:
 
     def extract_series(data: dict):
         xs, ws, dps = [], [], []
-        heavy_x = None
         for b in data["timeline"]:
             mid = 0.5 * (b["start_s"] + b["end_s"])
             dur = b["end_s"] - b["start_s"]
             xs.append(mid)
             ws.append(b["w"])
             dps.append(b["requests"] * 32.0 / dur)
-            pres = b.get("pressure") or {}
-            if heavy_x is None and pres.get("Heavy", 0) > 0:
-                tot = sum(pres.values())
-                heavy_x = b["start_s"] + dur * (1.0 - pres["Heavy"] / tot)
-        return np.array(xs), np.array(ws), np.array(dps), heavy_x
+        return np.array(xs), np.array(ws), np.array(dps)
 
-    xs_s, ws_s, dps_s, heavy_s = extract_series(th_stock)
-    xs_p, ws_p, dps_p, heavy_p = extract_series(th_patch)
+    xs_s, ws_s, dps_s = extract_series(th_stock)
+    xs_p, ws_p, dps_p = extract_series(th_patch)
+
+    for data, label, color, align in [(th_stock, "Stock", C_STOCK, "right"), (th_patch, "Patched", C_PATCH, "left")]:
+        first_heavy = next(b for b in data["timeline"] if b["pressure"].get("Heavy"))
+        start, end = first_heavy["start_s"], first_heavy["end_s"]
+        for sub in (ax_p, ax_t):
+            sub.axvspan(start, end, color=color, alpha=0.12, linewidth=0)
+        ax_p.text((start + end) / 2, 18.8, f"{label} Heavy\n{start:.0f}–{end:.0f} s",
+                  fontsize=7.2, color=color, ha=align, va="top")
 
     for sub in (ax_p, ax_t):
         sub.axvspan(240, 301, color="#F1F5F9", zorder=0)
 
     ax_p.plot(xs_s, ws_s, color=C_STOCK, linewidth=1.9, linestyle="--", marker="o", markersize=2.8, label="Stock (0.6B Q8_0)")
     ax_p.plot(xs_p, ws_p, color=C_PATCH, linewidth=2.1, linestyle="-", marker="s", markersize=2.8, label="Patched (0001-0002)")
-    ax_p.axvline(heavy_s, color=C_STOCK, linewidth=0.95, linestyle=":", zorder=1)
-    ax_p.axvline(heavy_p, color=C_PATCH, linewidth=0.95, linestyle=":", zorder=1)
-    ax_p.text(heavy_s - 3, 18.8, f"Stock Heavy\n({heavy_s:.0f} s)", fontsize=7.2, color=C_MUTED, ha="right", va="top")
-    ax_p.text(heavy_p + 3, 18.8, f"Patched Heavy\n({heavy_p:.0f} s)", fontsize=7.2, color=C_PATCH, ha="left", va="top")
     ax_p.text(270, 18.5, "Settled\nminute", fontsize=7.3, color=C_MUTED, ha="center", va="top")
     ax_p.set_ylabel("SoC power (W)")
     ax_p.set_ylim(7.5, 19.6)
@@ -441,8 +400,6 @@ def fig3_edge_quant_thermal() -> None:
 
     ax_t.plot(xs_s, dps_s, color=C_STOCK, linewidth=1.9, linestyle="--", marker="o", markersize=2.8)
     ax_t.plot(xs_p, dps_p, color=C_PATCH, linewidth=2.1, linestyle="-", marker="s", markersize=2.8)
-    ax_t.axvline(heavy_s, color=C_STOCK, linewidth=0.95, linestyle=":", zorder=1)
-    ax_t.axvline(heavy_p, color=C_PATCH, linewidth=0.95, linestyle=":", zorder=1)
 
     s_dur = th_stock["timeline"][-1]["end_s"] - 240.0
     p_dur = th_patch["timeline"][-1]["end_s"] - 240.0

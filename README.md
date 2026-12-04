@@ -4,7 +4,8 @@ Patches for [llama.cpp](https://github.com/ggml-org/llama.cpp) that speed up `/v
 rerankers such as Qwen3-Reranker, together with the benchmark scripts, figures and recorded data behind every number.
 
 - **RTX 5080 (CUDA, patches `0001` to `0004`, N=32)**: throughput rises **+81.9%** on Qwen3-Reranker-0.6B (P95 -37.0%,
-  99% top-1 agreement) and **+71.6%** on Qwen3-Reranker-4B (P95 -29.2%), putting llama.cpp ahead of vLLM bf16 on 4B.
+  99% top-1 agreement) and **+71.6%** on Qwen3-Reranker-4B (P95 -29.2%). On 4B, patched llama.cpp has 21% higher
+  throughput than vLLM bf16 on the same workload.
   Adding the multi-key CUDA Graph cache (`0005` and `0006`) halves 0.6B single-document P95 (28.5 to 14.3 ms).
 - **Apple M5 MacBook Air (Metal 4, patches `0001` and `0002`, N=32)**: throughput rises **+58.2%** on 0.6B (P95 -22.8%)
   and **+65.0%** on 4B (P95 -35.9%; +58.8% and -24.0% in Session 1) with 100% top-1 agreement, cutting SoC energy per
@@ -33,9 +34,9 @@ They are not part of upstream llama.cpp; patch `0001` is proposed in [ggml-org/l
 
 ## Results
 
-Unless noted otherwise, every benchmark sends held-out ToolRet tool-retrieval queries with `N` candidate tools one
-request at a time using `llama-server -np 32 -kvu -b 8192 -ub 2048 -fa on` (2 rotated sessions of 5 rounds, 200
-requests per server and `N`). llama.cpp serves `Q8_0` GGUF files; vLLM 0.34 serves the original `bf16` checkpoints with
+The N=32 tables below use held-out ToolRet queries with 32 candidate tools per request. Each server handles one request
+at a time for two sessions of five rounds (200 requests per server and model). llama.cpp serves `Q8_0` GGUF files
+with `-np 32 -kvu -b 8192 -ub 2048 -fa on`. vLLM 0.34 serves the original `bf16` checkpoints with
 default automatic prefix caching (APC) on the same prompt text.
 
 ### Cross-platform throughput and latency
@@ -49,7 +50,7 @@ and optional padding (`0001` to `0007`).*
 
 **RTX 5080 (WSL2, CUDA, patches `0001` to `0004`, N=32):**
 
-| Model | Metric | Stock | Patched (`0001` to `0004`) | Change vs stock | vLLM (`bf16`, APC on) |
+| Model | Metric | Stock | Patched (`0001` to `0004`) | Change vs stock (95% CI for P95) | vLLM (`bf16`, APC on) |
 | --- | --- | ---: | ---: | --- | --- |
 | Qwen3-Reranker-0.6B | P50 / P95 latency | 180.9 / 219.8 ms | 79.5 / 138.5 ms | P50 -56.1%, P95 -37.0% (-38.2% to -31.6%) | 39.5 / 49.6 ms |
 | Qwen3-Reranker-0.6B | Throughput / Top-1 | reference | 99% same top-1 | +81.9% throughput | +264.5% over stock, 100% top-1 |
@@ -58,7 +59,7 @@ and optional padding (`0001` to `0007`).*
 
 **Apple M5 MacBook Air (macOS 26.6.2, Metal 4, patches `0001` and `0002`, N=32):**
 
-| Model | Stock P50 / P95 | Patched P50 / P95 | P95 change (95% CI) | Throughput | Top-1 / nDCG@10 |
+| Model | Stock P50 / P95 | Patched P50 / P95 | P95 change (95% CI) | Throughput change | Top-1 agreement / ΔnDCG@10 |
 | --- | ---: | ---: | --- | ---: | --- |
 | Qwen3-Reranker-0.6B | 1,292.0 / 1,653.3 ms | 623.6 / 1,276.6 ms | -22.8% (-25.0% to -19.5%) | +58.2% | 1.00 / 0.0000 |
 | Qwen3-Reranker-4B | 10,811.0 / 15,401.8 ms | 5,716.6 / 9,878.4 ms | -35.9% (-40.0% to -25.0%) | +65.0% | 1.00 / 0.0000 |
@@ -73,8 +74,8 @@ and optional padding (`0001` to `0007`).*
 - **Against vLLM (RTX 5080)**: vLLM's lead on 0.6B comes from cross-request prefix caching on repeated rounds. Without
   APC, vLLM takes 133 ms P50 at N=32 (slower than patched llama.cpp), and Nsight Systems traces (`results/profile/`)
   confirm that `all` (122 to 128 ms) beats vLLM (143 to 145 ms) on cold unseen N=32 `apibank` requests. On 4B, patched
-  llama.cpp completes N=32 requests 21% faster than vLLM and N=8 requests 7% faster because int8 `Q8_0` kernels do less
-  work than `bf16`.
+  llama.cpp has 21% higher throughput than vLLM at N=32 and 7% higher at N=8. vLLM has the lower median latency at
+  both sizes. The comparison includes the difference between `Q8_0` and `bf16` weights.
 - **Single-document latency (`0005` to `0007`, RTX 5080)**: at N=1 nothing is shared, so `0001` to `0004` match stock
   (1,600 requests: -1.3% throughput, -3.8% P95). Adding the multi-key CUDA Graph cache (`0001` to `0006`) halves 0.6B
   N=1 P95 on repeated held-out queries (28.5 to 14.3 ms) and on prompts sent once (28.4 to 14.3 ms), while matching or
@@ -82,17 +83,18 @@ and optional padding (`0001` to `0007`).*
   10.7 ms sent once) at about 2% lower 0.6B throughput at N=8 and N=32, and slows 4B ([report section
   4.12](docs/report.md#412-isolating-the-effect-of-rerank-padding)).
 - **End-to-end tool-calling agent (RTX 5080)**: with a warm Qwen3-8B planner, switching from stock reranking to the
-  five-patch build cut instruction-to-SQL-result P95 from 375.6 to 314.3 ms with identical tool calls and answers on all
-  64 paired attempts. Giving the planner all 32 tools directly had the lowest median (182.8 ms) and used 4.62 GiB less
+  five-patch build with padding enabled cut instruction-to-SQL-result P95 from 375.6 to 314.3 ms. Both builds returned
+  the same tool calls and answers on all 64 paired attempts. Giving the planner all 32 tools directly had the lowest median (182.8 ms) and used 4.62 GiB less
   peak GPU memory ([docs/tool-agent.md](docs/tool-agent.md#results-on-the-rtx-5080)).
 
 ### Kernels, concurrent load and why `0007` is optional
 
 ![RTX 5080 Nsight Compute FA attribution and concurrent mixed-load P95 with and without 0007 padding](docs/figures/kernels-and-padding.png)
 
-*Left: Nsight Compute median FA main-kernel times and SM balance on RTX 5080 (`results/profile/fa_ncu_summary.txt`).
-Right: pooled P95 latency under concurrent N=8 and N=32 traffic with no graph-cache cap
-(`results/graph-mixed-load/summary-0006-nocap.json`).*
+*The left panel shows median FA main-kernel time and SM balance on RTX 5080. The right panel shows pooled P95
+with an uncapped graph cache, at 30 or 40 eight-document requests/s plus two 32-document requests/s.
+Parentheses give the P95 change from adding padding.*
+[Kernel measurements](results/profile/fa_ncu_main.json) · [Mixed-load measurements](results/graph-mixed-load/summary-0006-nocap.json)
 
 - **FA kernels and prefill**: on Qwen3-0.6B attention shapes (`test-backend-ops`, 2,048 queries), `0003` and `0004` cut
   FA kernel time by 68.7% (9 sequences), 59.5% (9 sequences after a 96-token shared prefix) and 26.3% (one 2,048-token
@@ -110,11 +112,12 @@ Right: pooled P95 latency under concurrent N=8 and N=32 traffic with no graph-ca
 
 ![Cross-platform 0.6B quantization accuracy and Apple M5 300 s sustained fanless thermal power and throughput](docs/figures/edge-quant-thermal.png)
 
-*Left: N=32 Kendall τ_b vs F16 reference on RTX 5080 CUDA and Apple M5 Metal/CPU (decisive flips have reference
-margin >= 0.5 logit; M5 physical footprint labels from `vmmap --summary`). Right: Apple M5 300 s sustained fanless
-power and throughput timeline (`results/apple-silicon/thermal/`).*
+*The left panel shows rank correlation against CUDA F16 over 20 held-out queries at N=32. Flip counts mark changes in
+top-1 with a reference margin of at least 0.5 logit. The right panel shows M5 SoC power and throughput in 10 s bins.
+The bands near 60 and 100 s mark the first bin with Heavy thermal pressure for each build.*
 
-- **Quantization and memory**: `Q8_0` weights match F16 ranking on CUDA, Metal and CPU. A `q8_0` KV cache keeps top-1
+- **Quantization and memory**: `Q8_0` weights preserved the F16 top-1 result for all 20 queries at N=32 on CUDA,
+  Metal and CPU. At N=8, CUDA and CPU each changed one near-tie. A `q8_0` KV cache keeps top-1
   ranking on both hosts while cutting RTX 5080 GPU memory by 1,590 MiB (at +10% to +23% N=32 P95) and Apple M5 peak
   physical footprint by 43.2% on 0.6B (3.7 to 2.1 GiB) and 44.7% on 4B `Q4_K_M` (4.7 to 2.6 GiB). On both CUDA and
   Metal, `Q4_K_M` and `IQ4_XS` built with the dev importance matrix flip `apibank_query_64` decisively while a
@@ -203,16 +206,20 @@ Without `SESSIONS` and `ROUNDS`, `ab_holdout.sh` runs the full protocol (2 rotat
 vLLM, download a Hugging Face checkpoint (such as `Qwen/Qwen3-Reranker-0.6B`) and append `vllm=vllm:PATH_TO_CHECKPOINT`
 (`VLLM` sets the command name).
 
-### Replay the tool-agent results on CPU
+### Reproduce the tables and figures on CPU
 
-Recompute the main RTX 5080 table or regenerate all three figures without a GPU:
+The first command recomputes the 0.6B stock and four-patch results from recorded requests. The second uses `uv` to
+install the plotting dependencies and regenerate all three figures.
 
 ```sh
 python3 scripts/ab_compare.py results/ab-holdout/runs/stock.jsonl results/ab-holdout/runs/all.jsonl
 uv run scripts/make_figures.py
 ```
 
-Replay the tool-agent summaries from archived requests and GPU memory samples (ends with `Both summaries match.`):
+### Replay the tool-agent results on CPU
+
+This command checks both tool-agent summaries against the archived requests and GPU memory samples. A successful
+replay ends with `Both summaries match.`
 
 ```sh
 (
@@ -254,7 +261,7 @@ each script header or linked guide.
 | `scripts/edge_regression.sh`, `scripts/edge_summary.py` | one-command accuracy and latency regression against a reference ([guide](docs/edge.md#one-command-regression)) | `results/edge/`, `results/apple-silicon/` |
 | `scripts/power_window.sh`, `scripts/power_summary.py` | power (`nvidia-smi` or `powermetrics`), energy per document, memory and 300 s thermal runs ([guide](docs/edge.md#power-energy-and-memory)) | `results/power/`, `results/apple-silicon/` |
 | `scripts/server_tests.sh` | slow rerank server tests against one build with binary and test file hashes | `results/tests/` |
-| `scripts/make_figures.py` | regenerates the three summary PNG figures from `results/` JSON and text summaries | `docs/figures/` |
+| `scripts/make_figures.py` | generates the three summary figures from JSON in `results/` | `docs/figures/` |
 
 Run the CUDA FA correctness suite with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
 kernel A/B, apply only the new test cases to stock first:

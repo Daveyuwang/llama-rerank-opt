@@ -6,6 +6,7 @@
 #
 # Usage:
 #   scripts/ncu_fa.sh OUT_DIR NAME=TEST_BACKEND_OPS_BIN [NAME=BIN ...]
+#   scripts/ncu_fa.sh OUT_DIR   # summarize existing ncu_*.csv captures on CPU
 #
 # Modes:
 #   MODE=ncu  (default): runs Nsight Compute for SM/Tensor throughput, Achieved Occupancy, DRAM/L2 bytes &
@@ -18,12 +19,15 @@
 #                        test-backend-ops perf replays CUDA Graphs, so the trace records graph nodes
 #                        (--cuda-graph-trace=node); without it only the launches before capture appear.
 set -euo pipefail
-out=${1:?usage: ncu_fa.sh OUT_DIR NAME=TEST_BACKEND_OPS_BIN ...}
+out=${1:?usage: ncu_fa.sh OUT_DIR [NAME=TEST_BACKEND_OPS_BIN ...]}
 shift
-[ $# -ge 1 ] || { echo "need at least one NAME=BIN" >&2; exit 1; }
+MODE=${MODE:-ncu}
+if [ "$#" -eq 0 ] && { [ "$MODE" != ncu ] || ! compgen -G "$out/ncu_*.csv" >/dev/null; }; then
+    echo "supply NAME=BIN or a directory of existing ncu_*.csv captures" >&2
+    exit 1
+fi
 mkdir -p "$out"
 
-MODE=${MODE:-ncu}
 NCU=${NCU:-/home/yuw/rerank-toolchain/ncu/opt/nvidia/nsight-compute/2026.4.0/ncu}
 NSYS=${NSYS:-/home/yuw/rerank-toolchain/nsys/opt/nvidia/nsight-systems/2026.6.1/target-linux-x64/nsys}
 CLOCK_CONTROL=${CLOCK_CONTROL:-none}
@@ -101,7 +105,7 @@ done
 
 if [ "$MODE" = "ncu" ]; then
     python3 - "$out" <<'PY'
-import csv, glob, os, statistics, sys
+import csv, glob, json, os, statistics, sys
 from collections import defaultdict
 
 out = sys.argv[1]
@@ -171,6 +175,7 @@ keys = sorted(
 print("=== NCU Hardware Counters (median across captured launches, units: us, MB=1e6B, %=pct of peak) ===")
 print(f"{'shape':15s} {'build':6s} {'kern':5s} {'n':>2s} | {'grid':>5s} {'reg':>3s} {'us':>8s} | {'DRAM_MB':>7s} {'DRAM%':>5s} {'L2_MB':>7s} {'L2msMB':>6s} {'L2%':>5s} {'L2hit':>5s} | {'SM%':>5s} {'TCcyc':>5s} {'TCins':>5s} {'Occ%':>5s} {'SMbal':>5s} {'InstM':>6s}")
 print("-" * 135)
+main_kernels = {}
 for shape, build in keys:
     by_tag = data[(shape, build)]
     for tag in ("scan", "main", "fixup"):
@@ -180,6 +185,11 @@ for shape, build in keys:
         c_avg = m.get("sm__cycles_active.avg", 0.0)
         c_max = m.get("sm__cycles_active.max", 0.0)
         bal = 100.0 * c_avg / c_max if c_max > 0 else 0.0
+        if tag == "main":
+            main_kernels.setdefault(shape, {})[build] = {
+                "median_us": m.get("gpu__time_duration.sum"),
+                "sm_balance_pct": bal if c_max > 0 and "sm__cycles_active.avg" in m else None,
+            }
         l2_miss_mb = m.get("lts__t_sectors_srcunit_tex_lookup_miss.sum", 0.0) * 32.0 / 1e6
         print(
             f"{shape:15s} {build:6s} {tag:5s} {int(m.get('_n', 0)):2d} | "
@@ -199,6 +209,10 @@ for shape, build in keys:
             f"{bal:5.1f} "
             f"{m.get('sm__inst_executed.sum', 0)/1e6:6.2f}"
         )
+
+with open(os.path.join(out, "fa_ncu_main.json"), "w", encoding="utf-8") as handle:
+    json.dump(main_kernels, handle, indent=2)
+    handle.write("\n")
 
 print()
 print("=== NCU Warp Stalls (avg warps stalled per active issue cycle; ratio = cycles/inst) ===")
