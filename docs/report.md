@@ -33,9 +33,9 @@ mask is block diagonal: each token sees only its own sequence. This costs time i
 
 | Patch | Files | Code lines | Test lines | Applies after |
 | --- | --- | --- | --- | --- |
-| 0001 share the query prefix in a request | `tools/server/server-context.*`, `server-task.h` | +124 | +138 | base |
+| 0001 share the query prefix in a request | `tools/server/server-context.*`, `server-task.h` | +124 | +147 | base |
 | 0002 tokenize the query once | `tools/server/server-common.*`, `server-context.cpp` | +65/-1 | +18 | 0001 |
-| 0003 skip fully masked K/V blocks | `ggml-cuda/fattn-common.cuh`, `fattn-mma-f16.cuh` | +185/-29 | +110/-6 | base |
+| 0003 skip fully masked K/V blocks | `ggml-cuda/fattn-common.cuh`, `fattn-mma-f16.cuh` | +185/-29 | +111/-6 | base |
 | 0004 whole tiles on sm_120 for short K/V | `ggml-cuda/fattn-common.cuh` | +3/-1 | | base |
 | 0005 multi-key CUDA Graph cache | `ggml-cuda/{common.cuh,ggml-cuda.cu}` | +94/-22 | +77 | 0002 |
 | 0006 graph cache key before allocation, no default cache cap | `ggml-cuda/ggml-cuda.cu` | +8/-4 | +30 | 0005 |
@@ -1247,6 +1247,12 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   (`results/tests/server-tests-upstream-0001-4663f9c-m5.txt`, `server-tests-upstream-stock-4663f9c-m5.txt` and
   `test-server-component-upstream-0001-4663f9c-m5.txt`). Between `b94959a` and `4663f9c`, only commit `225a5345b`
   changes batching, in the branch for slots that cannot split, which a slot that shares a prefix never reaches.
+  On llama.cpp master `0c8a972` (2026-12-05), `upstream/0001` applies with a three-way merge and no conflicts. It
+  passes the same 9 tests and `test-server-component` (61 tests, 298 assertions) on the RTX 5080 and in a CPU build
+  with AddressSanitizer and UndefinedBehaviorSanitizer, whose output holds no sanitizer report, and stock `0c8a972`
+  fails the same 6 sharing tests (`results/tests/server-tests-upstream-0001-0c8a972-rtx5080.txt`,
+  `server-tests-upstream-0001-0c8a972-asan-ubsan.txt`, `server-tests-upstream-stock-0c8a972-rtx5080.txt` and
+  `test-server-component-upstream-0001-0c8a972-{rtx5080,asan-ubsan}.txt`).
 - **Scores.** Sharing changes how sequences are batched, which changes rounding (`results/tests/score-batching.txt`).
   Sent together instead of one at a time, the 32 documents of a request move by up to 0.62 in logit space in stock
   and by up to 0.77 with the patches, with nearly the same distribution (P95 0.25 and 0.23). The largest change, on
