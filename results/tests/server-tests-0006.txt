@@ -1,2 +1,2 @@
-pytest -m slow -k 'shared_prefix or tokenize_query_once or graph' unit/test_rerank.py -q -rfEs, server: 0006 (0001 to 0006, CUDA, llama-server sha256 810d15217e28cab7be8e9e79ee3f98f46833dad73aeb4584522cf2e044a05c1f, test_rerank.py sha256 1036472eb0538165da17148b605d49c3219f9694052d58050806ddd95b434803)
-14 passed, 18 deselected in 13.60s
+pytest -m slow -k 'shared_prefix or tokenize_query_once or graph' unit/test_rerank.py -q -rfEs, server: 0006 (0001 to 0006, CUDA, llama-server sha256 810d15217e28cab7be8e9e79ee3f98f46833dad73aeb4584522cf2e044a05c1f, test_rerank.py sha256 734164bc9be4cc435dec1eb575a3f3676743af1786bb235c276e03638ed05a5a)
+14 passed, 18 deselected in 12.55s

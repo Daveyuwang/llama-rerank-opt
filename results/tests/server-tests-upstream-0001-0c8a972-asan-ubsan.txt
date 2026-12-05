@@ -1,2 +1,2 @@
-pytest -m slow -k 'shared_prefix or tokenize_query_once' unit/test_rerank.py -q -rfEs, server: upstream-0001-0c8a972-asan-ubsan (upstream/0001 on llama.cpp master 0c8a972, CPU, ASan+UBSan RelWithDebInfo, llama-server sha256 79878b60277a8ea0a1bed13340f57154912c7df2703f28d97a882d2242c5240e, test_rerank.py sha256 28e5bef2dc6af5b576c002daf194458c15e00a26666bcb9bb1f7684914120c4b)
-9 passed, 18 deselected in 194.73s (0:03:14)
+pytest unit/test_rerank.py -q -rfEs, server: upstream-0001-0c8a972-asan-ubsan (upstream/0001 on llama.cpp master 0c8a972, CPU, ASan+UBSan RelWithDebInfo, llama-server sha256 79878b60277a8ea0a1bed13340f57154912c7df2703f28d97a882d2242c5240e, test_rerank.py sha256 28e5bef2dc6af5b576c002daf194458c15e00a26666bcb9bb1f7684914120c4b)
+27 passed in 254.35s (0:04:14)

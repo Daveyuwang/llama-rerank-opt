@@ -1248,9 +1248,10 @@ one-value-per-block first step to about 15 us (11 to 12 us at 8k), while multi-s
   `test-server-component-upstream-0001-4663f9c-m5.txt`). Between `b94959a` and `4663f9c`, only commit `225a5345b`
   changes batching, in the branch for slots that cannot split, which a slot that shares a prefix never reaches.
   On llama.cpp master `0c8a972` (2026-12-05), `upstream/0001` applies with a three-way merge and no conflicts. It
-  passes the same 9 tests and `test-server-component` (61 tests, 298 assertions) on the RTX 5080 and in a CPU build
-  with AddressSanitizer and UndefinedBehaviorSanitizer, whose output holds no sanitizer report, and stock `0c8a972`
-  fails the same 6 sharing tests (`results/tests/server-tests-upstream-0001-0c8a972-rtx5080.txt`,
+  passes all 27 tests of its `test_rerank.py`, the 9 above and upstream's 18 with the non-causal
+  jina-reranker-v1-tiny-en, and `test-server-component` (61 tests, 298 assertions) on the RTX 5080 and in a CPU build
+  with AddressSanitizer and UndefinedBehaviorSanitizer, whose output holds no sanitizer report. Stock `0c8a972` fails
+  the same 6 sharing tests and passes the other 21 (`results/tests/server-tests-upstream-0001-0c8a972-rtx5080.txt`,
   `server-tests-upstream-0001-0c8a972-asan-ubsan.txt`, `server-tests-upstream-stock-0c8a972-rtx5080.txt` and
   `test-server-component-upstream-0001-0c8a972-{rtx5080,asan-ubsan}.txt`).
 - **Scores.** Sharing changes how sequences are batched, which changes rounding (`results/tests/score-batching.txt`).

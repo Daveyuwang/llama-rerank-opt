@@ -1,3 +1,3 @@
-pytest -m slow -k 'graph_cache_eviction' unit/test_rerank.py -q -rfEs, server: 0005-negative (0001 to 0005 with the 0006 test, negative control, llama-server sha256 ac452e4ec4dac38ac9541ba1b87b50a9c4089d6fac2bf4f06628c8e742b3f194, test_rerank.py sha256 1036472eb0538165da17148b605d49c3219f9694052d58050806ddd95b434803)
+pytest -m slow -k 'graph_cache_eviction' unit/test_rerank.py -q -rfEs, server: 0005-negative (0001 to 0005 with the 0006 test, negative control, llama-server sha256 ac452e4ec4dac38ac9541ba1b87b50a9c4089d6fac2bf4f06628c8e742b3f194, test_rerank.py sha256 734164bc9be4cc435dec1eb575a3f3676743af1786bb235c276e03638ed05a5a)
 FAILED unit/test_rerank.py::test_rerank_graph_cache_eviction - AssertionError: assert 8 == 4
-1 failed, 31 deselected in 1.13s
+1 failed, 31 deselected in 1.07s

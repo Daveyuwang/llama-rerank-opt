@@ -1,4 +1,4 @@
-pytest -m slow -k 'graph' unit/test_rerank.py -q -rfEs, server: 0004-negative (0001 to 0004 with the 0005 to 0007 tests, negative control, llama-server sha256 16db9555843b7598bd8804d6b6095c03773e2e7c81df73636d292845befb7765, test_rerank.py sha256 0723a814f40801eb5b01f3a20aa387d52e25c71891ad0b522227c861a18606ce)
+pytest -m slow -k 'graph' unit/test_rerank.py -q -rfEs, server: 0004-negative (0001 to 0004 with the 0005 to 0007 tests, negative control, llama-server sha256 16db9555843b7598bd8804d6b6095c03773e2e7c81df73636d292845befb7765, test_rerank.py sha256 76e379c8e70f53ab148024471718b1770042e9aaa98077620a821d88fb366c05)
 FAILED unit/test_rerank.py::test_rerank_graph_cache_shapes - AssertionError: assert 0 == 4
 FAILED unit/test_rerank.py::test_rerank_graph_cache_eviction - AssertionError: assert 0 == 4
 FAILED unit/test_rerank.py::test_rerank_graph_buckets_on_off - Failed: no rerank graph buckets line on a server with a CUDA device and CUDA graphs
@@ -9,4 +9,4 @@ FAILED unit/test_rerank.py::test_rerank_graph_buckets_guard[0-True-env1-model or
 FAILED unit/test_rerank.py::test_rerank_graph_buckets_guard[None-True-env2-no CUDA device selected] - AttributeError: 'NoneType' object has no attribute 'group'
 FAILED unit/test_rerank.py::test_rerank_graph_buckets_guard[None-True-env3-CUDA graphs disabled] - AttributeError: 'NoneType' object has no attribute 'group'
 FAILED unit/test_rerank.py::test_rerank_graph_buckets_guard[None-False-env4-KV cache not unified] - AttributeError: 'NoneType' object has no attribute 'group'
-10 failed, 30 deselected in 9.00s
+10 failed, 30 deselected in 9.09s

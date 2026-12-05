@@ -261,7 +261,7 @@ each script header or linked guide.
 | `scripts/quant_matrix.sh`, `scripts/make_calibration.py`, `scripts/quant_compare.py`, `scripts/pool_runs.py` | quantized weights and KV caches: model creation, accuracy against F16, latency ([guide](docs/edge.md#quantization-matrix)) | `results/quant/` |
 | `scripts/edge_regression.sh`, `scripts/edge_summary.py` | one-command accuracy and latency regression against a reference ([guide](docs/edge.md#one-command-regression)) | `results/edge/`, `results/apple-silicon/` |
 | `scripts/power_window.sh`, `scripts/power_summary.py` | power (`nvidia-smi` or `powermetrics`), energy per document, memory and 300 s thermal runs ([guide](docs/edge.md#power-energy-and-memory)) | `results/power/`, `results/apple-silicon/` |
-| `scripts/server_tests.sh` | slow rerank server tests against one build with binary and test file hashes | `results/tests/` |
+| `scripts/server_tests.sh` | rerank server tests (by default the slow ones) against one build with binary and test file hashes | `results/tests/` |
 | `scripts/make_figures.py` | generates the three summary figures from JSON in `results/` | `docs/figures/` |
 
 Run the CUDA FA correctness suite with `llama.cpp/build/bin/test-backend-ops test -o FLASH_ATTN_EXT -b CUDA0`. For the
@@ -269,7 +269,8 @@ kernel A/B, apply only the new test cases to stock first:
 `git -C llama.cpp-stock apply --include='tests/*' "$PWD/patches/0003-cuda-fa-skip-masked-kv.patch"`. The server tests of
 `0001`, `0002` and `0005` to `0007` live in `tools/server/tests/unit/test_rerank.py` (marked `slow`); run them with
 `scripts/server_tests.sh NAME SERVER 'shared_prefix or tokenize_query_once or graph'` (or omit the third argument for
-`0001` and `0002` only).
+`0001` and `0002` only). `MARK=` with an empty third argument runs the whole file, whose other tests load
+jina-reranker-v1-tiny-en from `JINA_MODEL`.
 
 ## Layout
 
