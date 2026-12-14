@@ -413,7 +413,7 @@ Same sessions, P50 / P95 in ms (`results/ab-holdout/ab-stock-vllm.json`, `ab-all
 
 vLLM serves this workload about twice as fast as patched llama.cpp: at N=32 its throughput is 100% higher than
 patched and 265% higher than stock, at N=8 36% higher than patched. vLLM is also faster at N=1, where nothing is
-shared: it replays CUDA graphs, while llama.cpp launches about 750 kernels per decode at about 10 us each under WSL2.
+shared: it replays CUDA graphs, while llama.cpp launches about 900 kernels per decode at about 10 us each under WSL2.
 
 Most of vLLM's lead comes from its prefix cache. In a separate session without it (`--no-enable-prefix-caching`,
 `results/configs/vllm-noapc-stock-vllm-noapc.json`), vLLM's N=32 P50 was 133.2 ms against 170.0 ms for stock in
